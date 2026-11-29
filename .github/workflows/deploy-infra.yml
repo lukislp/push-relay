@@ -1,0 +1,221 @@
+name: Deploy infra
+
+# Plans and applies the OpenTofu configuration of one app in AWS. Manual only:
+# it never runs on a pull request or a push.
+#
+# Inert until the owner configures the GitHub environment `production`
+# (docs/ops/aws-setup.md): both jobs refuse to start while its variables are
+# missing. Both jobs run in that environment, so each needs the required
+# reviewer's approval: the first approves the plan to be computed, the second
+# approves applying the saved plan after the reviewer has read it.
+#
+# Environment variables (not secrets; nothing here is sensitive):
+#   AWS_DEPLOY_ROLE_ARN  role created by the bootstrap
+#   AWS_REGION           region of the state bucket
+#   TF_STATE_BUCKET      state bucket created by the bootstrap
+#   TF_VAR_account_id    AWS account id
+#   TF_VAR_profile_path, TF_VAR_register_reserved_concurrency,
+#   TF_VAR_push_reserved_concurrency   per-app values
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Directory name under infra/live/ (the app id)
+        required: true
+        default: studyatrium
+        type: string
+      package_source:
+        description: >
+          Where the deployment zip comes from. Phase 0 only has the stub
+          (an inert placeholder that answers nothing). A real build is added
+          here when the relay binary exists.
+        required: true
+        default: stub
+        type: choice
+        options:
+          - stub
+
+# One deploy at a time per app; a running apply is never cancelled.
+concurrency:
+  group: deploy-infra-${{ inputs.app }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TOFU_VERSION: "1.13.10"
+
+jobs:
+  plan:
+    name: plan
+    if: github.repository == 'lukislp/push-relay' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # request the OIDC token; grants no resource access by itself
+    env:
+      APP: ${{ inputs.app }}
+      TF_VAR_account_id: ${{ vars.TF_VAR_account_id }}
+      TF_VAR_profile_path: ${{ vars.TF_VAR_profile_path }}
+      TF_VAR_register_reserved_concurrency: ${{ vars.TF_VAR_register_reserved_concurrency }}
+      TF_VAR_push_reserved_concurrency: ${{ vars.TF_VAR_push_reserved_concurrency }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          # The state bucket and region are environment variables, so the
+          # allow-list follows them. Untested until the owner configures AWS.
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            registry.opentofu.org:443
+            get.opentofu.org:443
+            sts.${{ vars.AWS_REGION }}.amazonaws.com:443
+            ${{ vars.TF_STATE_BUCKET }}.s3.${{ vars.AWS_REGION }}.amazonaws.com:443
+            lambda.eu-central-1.amazonaws.com:443
+            lambda.eu-west-1.amazonaws.com:443
+            iam.amazonaws.com:443
+            monitoring.eu-central-1.amazonaws.com:443
+            monitoring.eu-west-1.amazonaws.com:443
+      - name: Refuse to run before the environment is configured
+        env:
+          ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          REGION: ${{ vars.AWS_REGION }}
+          BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          ACCOUNT: ${{ vars.TF_VAR_account_id }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in ROLE REGION BUCKET ACCOUNT; do
+            if [ -z "${!name}" ]; then
+              echo "::error::environment variable for $name is not set in the production environment"
+              missing=1
+            fi
+          done
+          if ! [[ "$APP" =~ ^[a-z][a-z0-9-]{1,23}$ ]]; then
+            echo "::error::app must be a lowercase identifier"
+            missing=1
+          fi
+          exit "$missing"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The live directory exists
+        run: test -d "infra/live/$APP"
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+
+      # Phase 0 stub: a zip with an executable that does nothing. Lambda only
+      # needs a valid package; the gate calls never reach the code.
+      - name: Build the stub package
+        run: |
+          set -euo pipefail
+          mkdir -p .deploy/pkg
+          printf '#!/bin/sh\nexit 1\n' > .deploy/pkg/bootstrap
+          chmod 755 .deploy/pkg/bootstrap
+          (cd .deploy/pkg && zip -qX ../relay.zip bootstrap)
+          hash="$(openssl dgst -sha256 -binary .deploy/relay.zip | openssl base64 -A)"
+          {
+            echo "TF_VAR_package_path=$GITHUB_WORKSPACE/.deploy/relay.zip"
+            echo "TF_VAR_package_hash=$hash"
+            echo "TF_VAR_app_id=$APP"
+          } >> "$GITHUB_ENV"
+
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: deploy-infra-plan
+
+      - name: Init
+        env:
+          BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          REGION: ${{ vars.AWS_REGION }}
+        run: |
+          tofu -chdir="infra/live/$APP" init -input=false \
+            -backend-config="bucket=$BUCKET" \
+            -backend-config="region=$REGION" \
+            -backend-config="key=live/$APP/terraform.tfstate"
+      - name: Plan
+        run: tofu -chdir="infra/live/$APP" plan -input=false -lock-timeout=60s -out="$GITHUB_WORKSPACE/.deploy/tfplan"
+      - name: Show the plan for the reviewer
+        run: tofu -chdir="infra/live/$APP" show -no-color "$GITHUB_WORKSPACE/.deploy/tfplan"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tfplan-${{ inputs.app }}
+          path: |
+            .deploy/tfplan
+            .deploy/relay.zip
+          retention-days: 1
+          if-no-files-found: error
+
+  apply:
+    name: apply
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production # second approval, after the plan has been read
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      APP: ${{ inputs.app }}
+      TF_VAR_account_id: ${{ vars.TF_VAR_account_id }}
+      TF_VAR_profile_path: ${{ vars.TF_VAR_profile_path }}
+      TF_VAR_register_reserved_concurrency: ${{ vars.TF_VAR_register_reserved_concurrency }}
+      TF_VAR_push_reserved_concurrency: ${{ vars.TF_VAR_push_reserved_concurrency }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            registry.opentofu.org:443
+            get.opentofu.org:443
+            sts.${{ vars.AWS_REGION }}.amazonaws.com:443
+            ${{ vars.TF_STATE_BUCKET }}.s3.${{ vars.AWS_REGION }}.amazonaws.com:443
+            lambda.eu-central-1.amazonaws.com:443
+            lambda.eu-west-1.amazonaws.com:443
+            iam.amazonaws.com:443
+            monitoring.eu-central-1.amazonaws.com:443
+            monitoring.eu-west-1.amazonaws.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tfplan-${{ inputs.app }}
+          path: .deploy
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: deploy-infra-apply
+      - name: Init
+        env:
+          BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          REGION: ${{ vars.AWS_REGION }}
+        run: |
+          tofu -chdir="infra/live/$APP" init -input=false \
+            -backend-config="bucket=$BUCKET" \
+            -backend-config="region=$REGION" \
+            -backend-config="key=live/$APP/terraform.tfstate"
+      # The plan refuses to apply if the state changed since it was computed.
+      - name: Apply the saved plan
+        run: tofu -chdir="infra/live/$APP" apply -input=false -lock-timeout=60s "$GITHUB_WORKSPACE/.deploy/tfplan"

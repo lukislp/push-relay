@@ -1,0 +1,506 @@
+# AWS setup runbook (owner)
+
+This is the order in which the owner sets up the AWS side of one relay
+instance. The OpenTofu code is under `infra/`; nothing in it creates accounts,
+keys or DNS. Decisions behind it: [ADR 0001](../adr/0001-relay-architecture-and-contract.md),
+sections 4, 8, 9 and 10.
+
+Conventions used below:
+
+- `APP` is the app id (first app: `studyatrium`).
+- `PREFIX` is `push-relay` (the default `name_prefix`).
+- Regions: primary `eu-central-1`, secondary `eu-west-1`.
+- Commands are for a POSIX shell with the AWS CLI v2 configured with the
+  **owner's admin identity**. The deploy role cannot do the steps marked
+  "owner only" on purpose.
+- No command below puts a secret on a command line, into an environment
+  variable or into a file that is not removed right away. Keep it that way if
+  you adapt them.
+
+## 1. Account and guardrails
+
+1. Create the AWS account and choose the Paid plan. The design relies on the
+   Always Free usage limits; the Paid plan is what allows the quota increase in
+   step 2. (The plan's exact terms were not checked for this runbook; read them
+   in the billing console before relying on them.)
+2. Protect the root user: MFA, no access keys, a strong password in the
+   password manager. Do the daily work with an admin identity that has MFA
+   (IAM Identity Center or an IAM user), not as root.
+3. In the billing console, turn on "IAM user and role access to billing" and
+   "Receive Billing Alerts" so the admin identity can read billing data.
+4. Pick the notification e-mail address for the budget. It is a variable
+   (`budget_email`), supplied at apply time and never committed.
+5. Do not enable API Gateway, Secrets Manager, customer-managed KMS keys,
+   DynamoDB, NAT gateways, ECR or CloudWatch log groups for this project. The
+   code does not create them and `infra/scripts/check-forbidden.sh` fails CI
+   if it ever does.
+
+## 2. Raise the Lambda concurrency quota in BOTH regions
+
+Reserved concurrency can only reserve up to *unreserved account concurrency
+minus 100* ([Lambda docs](https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html)).
+New accounts start with a reduced concurrency quota
+([Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)),
+so a reservation fails until the quota is raised. With the example values
+(register 2, push 5 per region) each region needs an account limit of at least
+107; asking for 1,000 (the standard default) leaves room for more apps.
+
+Check what the account has now, per region:
+
+```sh
+for r in eu-central-1 eu-west-1; do
+  echo "== $r"
+  aws lambda get-account-settings --region "$r" \
+    --query '{limit: AccountLimit.ConcurrentExecutions, unreserved: AccountLimit.UnreservedConcurrentExecutions}'
+done
+```
+
+Find the quota code and request the increase in each region:
+
+```sh
+aws service-quotas list-service-quotas --service-code lambda --region eu-central-1 \
+  --query "Quotas[?QuotaName=='Concurrent executions'].[QuotaCode,Value,Adjustable]" --output text
+
+for r in eu-central-1 eu-west-1; do
+  aws service-quotas request-service-quota-increase --region "$r" \
+    --service-code lambda --quota-code <QUOTA_CODE_FROM_ABOVE> --desired-value 1000
+done
+```
+
+Approval can take from minutes to days. Do not continue to step 5 before both
+`get-account-settings` calls show `unreserved` of at least *the sum of the
+reservations you want plus 100*. The check is part of the phase 0 gate (see
+below).
+
+## 3. Bootstrap (owner only, once per account)
+
+**Why a bootstrap exists.** OpenTofu keeps its state in the S3 bucket and
+deploys through the OIDC role. Both are created by OpenTofu code, but neither
+can exist before the first run, and the first run cannot store its state in a
+bucket that is not there yet. `infra/bootstrap` therefore runs once, from the
+owner's machine, with the owner's admin credentials and **local** state, and
+creates the account baseline: the GitHub OIDC provider, the deploy role, the
+two permissions boundary policies (execution roles and edge users), the state
+bucket and the 1 USD budget. The live configurations refer to the boundaries by
+name, so the bootstrap has to run before the first deploy. Everything else is applied afterwards by the
+pipeline.
+
+1. Look up the immutable GitHub ids:
+
+   ```sh
+   gh api repos/lukislp/push-relay --jq '{repository_id: .id, owner_id: .owner.id}'
+   ```
+
+2. Write a tfvars file **outside the repository** (start from
+   `infra/bootstrap/example.tfvars`):
+
+   ```hcl
+   account_id                  = "<12-digit account id>"
+   github_repository_id        = "<repository_id>"
+   github_owner_id             = "<owner_id>"
+   state_bucket_name           = "<globally unique bucket name>"
+   state_access_principal_arns = ["<ARN of the admin role or user running this step>"]
+   budget_email                = "<notification address>"
+   ```
+
+   `state_access_principal_arns` must contain the identity that runs this
+   step: the bucket policy denies everyone else, the root user included, apart
+   from the deploy role. Use the role or user ARN, not a session ARN.
+
+3. Apply:
+
+   ```sh
+   cd infra/bootstrap
+   tofu init
+   tofu plan  -var-file=/path/outside/repo/bootstrap.tfvars -out=bootstrap.tfplan
+   tofu apply bootstrap.tfplan
+   tofu output
+   ```
+
+   The state is the local file `terraform.tfstate` in that directory (ignored by
+   git). It holds no key material (nothing here handles keys) but it does hold
+   the account id; keep it private.
+
+4. Optional: move the bootstrap state into the bucket it created, so it is not
+   only on one machine. Create `infra/bootstrap/backend.tf` (git-ignored):
+
+   ```hcl
+   terraform {
+     backend "s3" {
+       encrypt      = true
+       use_lockfile = true
+     }
+   }
+   ```
+
+   then `tofu init -migrate-state -backend-config="bucket=<bucket>" -backend-config="region=eu-central-1" -backend-config="key=bootstrap/terraform.tfstate"`
+   and delete the local state files after checking the bucket holds the state.
+
+5. Note `deploy_role_arn` and `state_bucket` from `tofu output`; step 6 needs them.
+
+6. Confirm the budget exists and the e-mail address is right:
+   `aws budgets describe-budgets --account-id <ACCOUNT_ID> --query 'Budgets[].[BudgetName,BudgetLimit]'`.
+
+## 4. Keys into SSM Parameter Store (owner only)
+
+OpenTofu never sees a key. It only grants each function read access to its
+instance's parameter path. The owner creates the parameters, in **both
+regions**, as `SecureString` under the AWS-managed key `alias/aws/ssm`
+(no customer-managed key, no cost).
+
+### Naming scheme
+
+```
+/PREFIX/APP/<key-type>/<kid>
+```
+
+| Key (ADR section 4) | `<key-type>` | Example parameter |
+| --- | --- | --- |
+| Ticket key | `ticket` | `/push-relay/studyatrium/ticket/20261201-1` |
+| Challenge key | `challenge` | `/push-relay/studyatrium/challenge/20261201-1` |
+| Device reference key | `device-ref` | `/push-relay/studyatrium/device-ref/20261201-1` |
+| APNs key (`.p8`), production | `apns-production` | `/push-relay/studyatrium/apns-production/<apple key id>` |
+| APNs key (`.p8`), development | `apns-development` | `/push-relay/studyatrium/apns-development/<apple key id>` |
+
+### Which function reads which key type
+
+Each function's role can read only the types below, under its own instance
+path, and decrypt only those parameters. This is enforced twice, by the role's
+policy and by the permissions boundary, and each function is told its own list
+in the environment variable `RELAY_KEY_TYPES` (names only). The type names are
+the contract the relay's `KeySource` adapter follows.
+
+| Key type | `register` | `push` |
+| --- | --- | --- |
+| `challenge` | yes | no |
+| `ticket` | yes | yes |
+| `device-ref` | yes | no |
+| `apns-production` | no | yes |
+| `apns-development` | no | yes |
+
+A key type that is not in this table has no reader. To add one, extend
+`register_key_types` or `push_key_types` of the instance module.
+
+The `kid` is the last path element and is also what the relay puts into
+
+tickets and challenges. For keys the owner generates, use a sortable id
+`YYYYMMDD-n`. For the APNs key use the Apple key id. This naming is the
+convention the relay's `KeySource` adapter has to implement; see the PR notes
+for what the Go side must agree to.
+
+### Creating a key without it touching history, logs or state
+
+Generate the key into a private temporary file, send the file to both regions
+and remove it. The value never appears on a command line, in an environment
+variable or in the shell history, and OpenTofu never reads it.
+
+```sh
+APP=studyatrium; TYPE=ticket; KID=20261201-1
+( umask 077
+  f="$(mktemp)"
+  openssl rand -base64 32 | tr -d '\n' > "$f"
+  for r in eu-central-1 eu-west-1; do
+    aws ssm put-parameter --region "$r" --type SecureString --no-overwrite \
+      --name "/push-relay/$APP/$TYPE/$KID" --value "file://$f" >/dev/null
+  done
+  shred -u "$f" 2>/dev/null || rm -f "$f"
+)
+```
+
+The same for the challenge and device reference keys (`TYPE=challenge`,
+`TYPE=device-ref`). For the APNs key, replace the generation line with a copy of
+the downloaded file and use the `apns-production` / `apns-development` type and
+the Apple key id as `KID`:
+
+```sh
+( f=/path/to/AuthKey_<KEYID>.p8
+  for r in eu-central-1 eu-west-1; do
+    aws ssm put-parameter --region "$r" --type SecureString --no-overwrite \
+      --name "/push-relay/$APP/apns-production/<KEYID>" --value "file://$f" >/dev/null
+  done )
+```
+
+Then remove the `.p8` file from the machine and keep the original only in the
+password manager. `put-parameter` prints no value; the redirect only silences
+the version number. Do not add `--debug`: it can print request bodies. Whether
+CloudTrail records the value of a `PutParameter` call was **not verified**
+here; check the event in CloudTrail once and say so in your notes before you
+rely on it.
+
+Verify without printing a value:
+
+```sh
+for r in eu-central-1 eu-west-1; do
+  aws ssm get-parameters-by-path --region "$r" --path "/push-relay/$APP" --recursive \
+    --query 'Parameters[].[Name,Type,Version]' --output text
+done
+```
+
+The query selects metadata only, and `--with-decryption` is not set, so no value is printed.
+
+### Rotation with an overlap
+
+Per ADR section 4 the relay accepts the current and the previous key for an
+overlap, identified by the `kid`. To rotate:
+
+1. Create the new key under a new `kid` in both regions (commands above). The
+   old parameter stays.
+2. The relay starts signing with the highest `kid` and still accepts the one
+   below it.
+3. After the overlap, delete the old parameter in both regions:
+   - ticket and device reference keys: one ticket lifetime, 30 days;
+   - challenge key: ten minutes;
+   - APNs key: after the new Apple key works in both regions, revoke the old one
+     in the developer portal, then delete the parameter.
+
+   ```sh
+   for r in eu-central-1 eu-west-1; do
+     aws ssm delete-parameter --region "$r" --name "/push-relay/$APP/$TYPE/<OLD_KID>"
+   done
+   ```
+
+## 5. Deploy the infrastructure
+
+Configure the GitHub environment first (step 6), then run the workflow
+**Deploy infra** (`workflow_dispatch`) for `APP`. It plans, waits for the
+reviewer, and applies the saved plan. The first apply needs the quota from
+step 2 and uses a stub package (phase 0); a real build replaces the stub in a
+later change.
+
+## 6. GitHub environment (required reviewer, variables)
+
+Run once, as the repository owner. The environment must be named
+`production`: the deploy role's trust policy requires that exact environment.
+
+```sh
+OWNER_ID=$(gh api repos/lukislp/push-relay --jq .owner.id)
+
+# Environment with a required reviewer; deployments only from main.
+# With a single maintainer, prevent_self_review has to be false, or nobody can
+# approve. The environment still blocks forks and other branches.
+gh api -X PUT repos/lukislp/push-relay/environments/production --input - <<JSON
+{
+  "reviewers": [{ "type": "User", "id": $OWNER_ID }],
+  "prevent_self_review": false,
+  "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true }
+}
+JSON
+gh api -X POST repos/lukislp/push-relay/environments/production/deployment-branch-policies \
+  -f name=main -f type=branch
+
+# Variables (not secrets: none of these is sensitive).
+gh variable set AWS_DEPLOY_ROLE_ARN --env production --body "<deploy_role_arn>"
+gh variable set AWS_REGION          --env production --body "eu-central-1"
+gh variable set TF_STATE_BUCKET     --env production --body "<state_bucket>"
+gh variable set TF_VAR_account_id   --env production --body "<12-digit account id>"
+gh variable set TF_VAR_profile_path --env production --body "profiles/<APP>.json"
+gh variable set TF_VAR_register_reserved_concurrency --env production --body "2"
+gh variable set TF_VAR_push_reserved_concurrency     --env production --body "5"
+```
+
+There are no repository or environment secrets: the pipeline authenticates
+through OIDC only. Until these variables exist, the workflow stops at its first
+step.
+
+## 7. The Worker's access key (owner only)
+
+The Worker signs requests with the access key of the IAM user
+`PREFIX-APP-edge`, created by OpenTofu without a key (a key resource would put
+the secret into the state). The deploy role is explicitly denied
+`iam:CreateAccessKey`, so only the owner can do this.
+
+Create the key and hand it straight to the Worker, without an intermediate
+variable, history entry or log line (the two secret names are the ones the Worker reads in
+`edge/src/adapters/env.ts`):
+
+```sh
+U=push-relay-studyatrium-edge
+( umask 077
+  f="$(mktemp)"
+  aws iam create-access-key --user-name "$U" --output json > "$f"
+  jq -r .AccessKey.AccessKeyId     "$f" | wrangler secret put AWS_ACCESS_KEY_ID
+  jq -r .AccessKey.SecretAccessKey "$f" | wrangler secret put AWS_SECRET_ACCESS_KEY
+  shred -u "$f" 2>/dev/null || rm -f "$f"
+)
+```
+
+Rotation (an IAM user can hold two keys, so there is no gap):
+
+```sh
+aws iam list-access-keys --user-name "$U" --query 'AccessKeyMetadata[].[AccessKeyId,CreateDate,Status]' --output text
+# 1. create the second key and update the Worker secrets (block above)
+# 2. check that signed calls still work (phase 0 gate, control request)
+aws iam update-access-key --user-name "$U" --access-key-id <OLD_KEY_ID> --status Inactive
+# 3. after a day with no errors:
+aws iam delete-access-key --user-name "$U" --access-key-id <OLD_KEY_ID>
+```
+
+ADR 0001 plans to automate this every 90 days; until that exists, set a
+reminder.
+
+## 8. Phase 0 gate
+
+Phase 0 is passed when all four checks below pass. Run them after the first
+apply. The function URLs are in `tofu output function_urls`; the examples use
+the push function in the primary region.
+
+```sh
+R=eu-central-1
+FN=push-relay-studyatrium-push
+URL=$(aws lambda get-function-url-config --region "$R" --function-name "$FN" --query FunctionUrl --output text)
+```
+
+### (a) An unsigned call is refused and never invokes the function
+
+```sh
+START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+for i in 1 2 3; do curl -s -o /dev/null -w '%{http_code}\n' "${URL}healthz"; done   # expect 403 three times
+```
+
+CloudWatch metrics arrive with a delay of a few minutes. After about ten
+minutes:
+
+```sh
+aws cloudwatch get-metric-statistics --region "$R" --namespace AWS/Lambda \
+  --metric-name Invocations --dimensions Name=FunctionName,Value="$FN" \
+  --start-time "$START" --end-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --period 300 --statistics Sum --query 'Datapoints[].Sum'
+```
+
+Expected: an empty list, or only zeros. An empty list is also what a broken
+metric would show, so run a **positive control**: one correctly signed call must
+raise the metric.
+
+```sh
+# Needs curl 7.75 or newer (--aws-sigv4). Uses the admin identity's temporary credentials;\n# they are visible in the process list of this machine for the length of the call.
+eval "$(aws configure export-credentials --format env)"
+curl -s -o /dev/null -w '%{http_code}\n' --aws-sigv4 "aws:amz:$R:lambda" \
+  --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" -H "x-amz-security-token: $AWS_SESSION_TOKEN" "${URL}healthz"
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+```
+
+The stub package fails, so this call returns a server error (not 403) and
+`Invocations` shows `Sum` of 1 a few minutes later. That proves the metric
+counts invocations and that the three unsigned calls were not among them.
+Repeat for the register function and for `eu-west-1`.
+
+Whether a refused call is also **not billed** cannot be read from a metric. ADR
+0001 lists this as unverified; check the next day's bill in Cost Explorer, or
+treat it as open.
+
+### (b) Reserved concurrency is set on every function
+
+```sh
+for r in eu-central-1 eu-west-1; do
+  for fn in register push; do
+    printf '%s %s: ' "$r" "$fn"
+    aws lambda get-function-concurrency --region "$r" --function-name "push-relay-studyatrium-$fn" \
+      --query ReservedConcurrentExecutions --output text
+  done
+done
+```
+
+Expected: four numbers, equal to the configured values (2 and 5 in the example).
+`None` means the reservation is missing.
+
+### (c) The budget alert fires
+
+
+AWS Budgets updates its data **up to three times a day, typically 8 to 12 hours
+apart**, and warns that there can be a delay between a charge and its
+notification
+([AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html)).
+So the test takes up to a day, not minutes.
+
+A budget fires when real spend crosses its threshold. The real budget is 1 USD,
+and the design aims at 0 USD, so it will not fire by itself. A truthful test
+uses a **temporary second budget with a very low limit** and the same address:
+
+```sh
+ACCOUNT=<12-digit account id>
+aws budgets create-budget --account-id "$ACCOUNT" \
+  --budget '{"BudgetName":"push-relay-alert-test","BudgetType":"COST","TimeUnit":"MONTHLY","BudgetLimit":{"Amount":"0.01","Unit":"USD"}}' \
+  --notifications-with-subscribers '[{"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":0.1,"ThresholdType":"PERCENTAGE"},"Subscribers":[{"SubscriptionType":"EMAIL","Address":"<budget e-mail address>"}]}]'
+```
+
+This fires once this month's actual cost exceeds 0.1 percent of 0.01 USD. If the
+account's spend is exactly 0.00 (the aim), **nothing fires and the test is
+inconclusive**; it then proves nothing about the e-mail path. AWS offers no
+"send test notification" function that was found while writing this runbook. In
+that case: confirm the real budget and its subscriber with
+`aws budgets describe-notifications-for-budget --account-id "$ACCOUNT" --budget-name push-relay-monthly-cost`,
+and treat the alert as verified only after the first real notification, or
+after a deliberate, small and known charge crosses the temporary threshold.
+
+When the test is over, delete it:
+
+```sh
+aws budgets delete-budget --account-id "$ACCOUNT" --budget-name push-relay-alert-test
+```
+
+Record the result (passed, or inconclusive and why) next to the phase 0 gate.
+
+### (d) The OIDC trust holds, checked the safe way round
+
+The deploy role's trust policy pins the repository id, the owner id and the
+environment. Verify it with both a positive and a negative control, in this
+order:
+
+1. **Must succeed.** Run the **Deploy infra** workflow from `main`, approve the
+   plan job in the `production` environment, and check that
+   `configure-aws-credentials` assumes the role (the log shows the assumed role
+   ARN, no secret). This is the first `AssumeRoleWithWebIdentity` and proves the
+   trust is usable at all.
+2. **Must be refused.** Show that a run which is not in `production` cannot get
+   the role. Do it on a throw-away branch of the repository, not in a fork:
+   add a temporary workflow with `permissions: id-token: write` and a job that
+   has **no** `environment:` and only runs
+   `aws-actions/configure-aws-credentials` with the deploy role. Run it with
+   `workflow_dispatch`. Expected: the step fails with "Not authorized to
+   perform sts:AssumeRoleWithWebIdentity". Repeat with a second environment
+   (for example `staging`, created without reviewers): also refused. Delete the
+   temporary workflow and environment afterwards.
+
+IAM does not complain about a condition key it does not know: a typo in a claim
+key (for example `repository_owner_idd`) makes the condition never true, so the
+role is **always refused** and never open. That is why step 1 matters: a trust
+that is refused in step 1 has a wrong key or value; a trust that is accepted in
+step 2 would be a real hole, and must be fixed before anything else is done.
+Do not treat "step 2 was refused" as proof on its own, because a typo also
+refuses.
+
+## What the deploy role can and cannot do
+
+The pipeline role is deliberately boxed in, so that a mistake or a stolen
+workflow run cannot quietly remove the guards:
+
+- It cannot change its own role (policy, trust, tags, deletion, boundary) or
+  the GitHub OIDC provider, and cannot change or delete the two boundary
+  policies.
+- It can create roles and users named `PREFIX-*` only if they carry the
+  boundary policy (`iam:PermissionsBoundary` condition on create and on
+  inline-policy changes). The execution boundary allows nothing but the SSM key
+  reads and the decrypt through SSM, and denies log writes; the edge boundary
+  allows nothing but the two invoke actions on `PREFIX-*` functions. It cannot
+  remove or swap a boundary, and cannot attach managed policies at all.
+- It cannot create an access key, read the key parameters, decrypt through SSM,
+  or create or switch a function URL to anything but `AWS_IAM`.
+
+**What this does not stop, and cannot.** Whoever can deploy the relay's code
+can make that code read the keys: the functions are allowed to read them by
+design, and the pipeline decides which code runs there. The boundary limits
+which keys a function could read (its own instance's key types) and nothing
+else; it does not tell good code from bad. The real control is the protected
+`production` environment with a required reviewer who actually reads the plan
+and knows what is being deployed. The explicit Deny on reading key parameters
+protects against accidental exposure (state, plan output, logs), not against a
+malicious approved deploy.
+
+## Free-tier bookkeeping across apps
+
+CloudWatch alarms and Lambda concurrency are per account. Each app's `alarms`
+variable is off by default. Before enabling alarms for a further app, add up
+`tofu output alarm_count` of every app and compare the total with the free alarm
+quota shown on the CloudWatch pricing page. Also add up the reserved
+concurrency of all apps per region: the sum plus 100 must stay below the
+account's concurrency limit.
