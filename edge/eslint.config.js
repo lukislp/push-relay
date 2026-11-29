@@ -24,10 +24,4 @@ export default tseslint.config(
       "no-console": "error",
     },
   },
-  {
-    files: ["scripts/**/*.mjs"],
-    languageOptions: {
-      globals: { Buffer: "readonly", process: "readonly", URL: "readonly" },
-    },
-  },
 );

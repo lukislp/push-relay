@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { URGENCIES } from "../src/core/types.js";
-import { APP, HOST, generateTestKey, get, jsonResult, post, pushRequest, rig } from "./helpers.js";
+import { APP, HOST, generateTestKey, get, jsonResult, paddedEnvelopeBytes, post, pushRequest, rig } from "./helpers.js";
+import type { TestKey } from "./helpers.js";
 
 async function body(response: Response): Promise<Record<string, unknown>> {
   return response.json<Record<string, unknown>>();
@@ -48,8 +49,8 @@ describe("per-server limit", () => {
     const r = rig();
     // The attacker names the victim's public key but signs with their own key.
     const response = await r.handle(await pushRequest(victim, { signWithKey: attacker.privateKey }));
-    expect(response.status).toBe(401);
-    expect(await body(response)).toMatchObject({ result: "rejected" });
+    expect(response.status).toBe(200);
+    expect(await body(response)).toEqual({ result: "rejected", reason: "bad_signature" });
     for (const urgency of URGENCIES) {
       expect(r.limiters.server[urgency].calls).toEqual([]);
     }
@@ -61,7 +62,7 @@ describe("per-server limit", () => {
     const r = rig();
     for (const signature of [null, "", "not base64 !!", "AAAA"]) {
       const response = await r.handle(await pushRequest(victim, { signature }));
-      expect(response.status).toBe(401);
+      expect(await body(response)).toEqual({ result: "rejected", reason: "bad_signature" });
     }
     for (const urgency of URGENCIES) {
       expect(r.limiters.server[urgency].calls).toEqual([]);
@@ -97,36 +98,136 @@ describe("per-server limit", () => {
     }
   });
 
-  it("with a duplicate key in the signed bytes, reads the last one (JSON.parse) and counts only that bucket", async () => {
-    // The worker reads the envelope with JSON.parse, which keeps the LAST of two equal keys. The
-    // relay rejects duplicate keys outright, so this reading only decides which bucket is
-    // counted; it never changes what is delivered.
+  // The worker and the relay must never read two different things out of one signed body. The
+  // relay refuses a repeated key at any depth, so the worker refuses it too, as `duplicate_key`,
+  // before it checks the signature and before any bucket is touched.
+  const duplicateBodies = (key: TestKey): [string, string][] => [
+    [
+      "an urgency written twice in delivery",
+      `{"v":1,"app":"${APP}","type":"alert","pub":"${key.publicKeyText}",` +
+        `"delivery":{"urgency":"normal","urgency":"critical"}}`,
+    ],
+    [
+      "delivery written twice (the last would have named another bucket)",
+      `{"v":1,"app":"${APP}","type":"alert","pub":"${key.publicKeyText}",` +
+        `"delivery":{"urgency":"normal"},"delivery":{"urgency":"critical"}}`,
+    ],
+    ["pub written twice", `{"v":1,"app":"${APP}","type":"alert","pub":"${key.publicKeyText}","pub":"${key.publicKeyText}"}`],
+    ["pub written once plainly and once with an escape", `{"pub":"${key.publicKeyText}","pu\\u0062":"${key.publicKeyText}"}`],
+    ["a repeat deep inside an unread member", `{"pub":"${key.publicKeyText}","body":{"a":[{"x":1,"x":2}]}}`],
+  ];
+
+  it("refuses a body that repeats a key as duplicate_key, calls no limiter and sends nothing upstream", async () => {
     const key = await generateTestKey();
-    const duplicate = `{"v":1,"app":"${APP}","app":"${APP}","type":"alert","pub":"${key.publicKeyText}",` +
-      `"delivery":{"urgency":"normal"},"delivery":{"urgency":"critical"}}`;
-    const r = rig();
-    const response = await r.handle(await pushRequest(key, { body: new TextEncoder().encode(duplicate) }));
-    expect(response.status).toBe(200);
-    expect(r.limiters.server.critical.calls).toHaveLength(1);
-    expect(r.limiters.server.normal.calls).toEqual([]);
-    expect(r.limiters.server.time_sensitive.calls).toEqual([]);
+    for (const [label, text] of duplicateBodies(key)) {
+      const r = rig();
+      const response = await r.handle(await pushRequest(key, { body: new TextEncoder().encode(text) }));
+      expect(response.status, label).toBe(200);
+      expect(await body(response), label).toEqual({ result: "rejected", reason: "duplicate_key" });
+      expect(r.limiters.server.normal.calls, label).toEqual([]);
+      expect(r.limiters.server.time_sensitive.calls, label).toEqual([]);
+      expect(r.limiters.server.critical.calls, label).toEqual([]);
+      expect(r.upstream.requests, label).toHaveLength(0);
+    }
   });
 
-  it("treats a missing delivery.urgency as normal", async () => {
+  it("refuses a repeated key before it checks the signature (an unsigned body says duplicate_key)", async () => {
     const key = await generateTestKey();
     const r = rig();
-    await r.handle(await pushRequest(key));
-    expect(r.limiters.server.normal.calls).toHaveLength(1);
+    const text = `{"pub":"${key.publicKeyText}","pub":"${key.publicKeyText}"}`;
+    const response = await r.handle(await pushRequest(key, { body: new TextEncoder().encode(text), signature: "AAAA" }));
+    expect(await body(response)).toEqual({ result: "rejected", reason: "duplicate_key" });
+  });
+
+  it("refuses an envelope without delivery.urgency as malformed and counts no bucket", async () => {
+    const key = await generateTestKey();
+    const r = rig();
+    const response = await r.handle(await pushRequest(key, { urgency: "omit" }));
+    expect(response.status).toBe(200);
+    expect(await body(response)).toEqual({ result: "rejected", reason: "malformed" });
+    for (const urgency of URGENCIES) {
+      expect(r.limiters.server[urgency].calls).toEqual([]);
+    }
+    expect(r.upstream.requests).toHaveLength(0);
+  });
+
+  it("refuses an envelope without delivery, or with a delivery that is not an object, as malformed", async () => {
+    const key = await generateTestKey();
+    for (const delivery of [undefined, null, "normal", ["normal"], 1]) {
+      const r = rig();
+      const response = await r.handle(await pushRequest(key, { extra: { delivery } }));
+      expect(await body(response), JSON.stringify(delivery)).toEqual({ result: "rejected", reason: "malformed" });
+      expect(r.upstream.requests).toHaveLength(0);
+    }
+  });
+
+  it("refuses an urgency that is not a string as malformed and one the contract does not know as urgency_not_allowed", async () => {
+    const key = await generateTestKey();
+    for (const [urgency, reason] of [
+      [null, "malformed"],
+      [1, "malformed"],
+      [["normal"], "malformed"],
+      ["Normal", "urgency_not_allowed"],
+      ["high", "urgency_not_allowed"],
+      ["", "urgency_not_allowed"],
+    ] as const) {
+      const r = rig();
+      const response = await r.handle(await pushRequest(key, { extra: { delivery: { urgency, ttl: 3600 } } }));
+      expect(await body(response), JSON.stringify(urgency)).toEqual({ result: "rejected", reason });
+      for (const level of URGENCIES) {
+        expect(r.limiters.server[level].calls).toEqual([]);
+      }
+    }
+  });
+
+  it("refuses a type that is not a string as malformed", async () => {
+    const key = await generateTestKey();
+    for (const type of [1, null, ["alert"], { a: 1 }]) {
+      const r = rig();
+      const response = await r.handle(await pushRequest(key, { extra: { type } }));
+      expect(await body(response), JSON.stringify(type)).toEqual({ result: "rejected", reason: "malformed" });
+      expect(r.upstream.requests).toHaveLength(0);
+    }
+  });
+
+  it("leaves a type the contract does not know to the relay, which ranks type_not_allowed behind the ticket checks", async () => {
+    const key = await generateTestKey();
+    for (const type of ["sms", "Alert", ""]) {
+      const r = rig({ script: () => jsonResult(200, { result: "ticket_expired" }) });
+      const response = await r.handle(await pushRequest(key, { extra: { type } }));
+      expect(await body(response), type).toEqual({ result: "ticket_expired" });
+      expect(r.upstream.requests, type).toHaveLength(1);
+      expect(r.limiters.server.normal.calls, type).toHaveLength(1);
+    }
+  });
+
+  it("answers type_not_allowed, the relay's earlier reason, when an unknown type comes with an urgency the worker cannot use", async () => {
+    const key = await generateTestKey();
+    for (const delivery of [{ urgency: "high" }, {}, { urgency: 1 }, "x"]) {
+      const r = rig();
+      const response = await r.handle(await pushRequest(key, { extra: { type: "sms", delivery } }));
+      expect(await body(response), JSON.stringify(delivery)).toEqual({ result: "rejected", reason: "type_not_allowed" });
+      expect(r.upstream.requests).toHaveLength(0);
+    }
+  });
+
+  it("treats an unknown type as an alert: a timeout after the request was sent is not retried in the other region", async () => {
+    const key = await generateTestKey();
+    const r = rig({ script: () => ({ kind: "timeout" }) });
+    const response = await r.handle(await pushRequest(key, { extra: { type: "sms" } }));
+    expect(response.status).toBe(503);
+    expect(await body(response)).toEqual({ result: "unavailable", handed_off: true });
+    expect(r.upstream.requests).toHaveLength(1);
   });
 });
-
 describe("deny list", () => {
   it("refuses a denied server after its signature verified and before any bucket or upstream", async () => {
     const key = await generateTestKey();
     const r = rig({ config: { deny_list: [key.serverId] } });
     const response = await r.handle(await pushRequest(key));
+    // A transport refusal: a real status and no typed result (the contract has none for a denial).
     expect(response.status).toBe(403);
-    expect(await body(response)).toEqual({ result: "rejected", reason: "server_denied" });
+    expect(await response.text()).toBe("");
     for (const urgency of URGENCIES) {
       expect(r.limiters.server[urgency].calls).toEqual([]);
     }
@@ -142,15 +243,19 @@ describe("deny list", () => {
 });
 
 describe("size caps", () => {
-  it("refuses a push body over 4 KB by its declared length before reading or limiting", async () => {
+  // A request over its cap is refused as the typed result the relay gives, `rejected` / `too_large`.
+  const TOO_LARGE = { result: "rejected", reason: "too_large" };
+
+  it("refuses a push body over 8192 bytes by its declared length before reading or limiting", async () => {
     const r = rig();
     const request = new Request(`https://${HOST}/v1/push`, {
       method: "POST",
-      headers: { "content-length": "4097" },
-      body: new Uint8Array(4097),
+      headers: { "content-length": "8193" },
+      body: new Uint8Array(8193),
     });
     const response = await r.handle(request);
-    expect(response.status).toBe(413);
+    expect(response.status).toBe(200);
+    expect(await body(response)).toEqual(TOO_LARGE);
     expect(r.limiters.ip.calls).toEqual([]);
     expect(r.upstream.requests).toHaveLength(0);
   });
@@ -168,31 +273,68 @@ describe("size caps", () => {
       duplex: "half",
     } as RequestInit);
     const response = await r.handle(request);
-    expect(response.status).toBe(413);
+    expect(await body(response)).toEqual(TOO_LARGE);
     expect(r.upstream.requests).toHaveLength(0);
   });
 
-  it("accepts a push of exactly 4 KB and refuses 4 KB plus one byte after reading", async () => {
+  it("accepts a push of exactly 8192 bytes and forwards it", async () => {
     const key = await generateTestKey();
     const r = rig();
-    const exact = new Uint8Array(4096);
-    const refused = await r.handle(
-      await pushRequest(key, { body: new Uint8Array(4097), signature: "AAAA" }),
-    );
-    expect(refused.status).toBe(413);
-    // 4096 bytes of zeros is not JSON: it passes the size cap and fails later, as bad input.
-    const passed = await r.handle(await pushRequest(key, { body: exact, signature: "AAAA" }));
-    expect(passed.status).toBe(400);
+    const exact = paddedEnvelopeBytes(key, 8192);
+    expect(exact).toHaveLength(8192);
+    const response = await r.handle(await pushRequest(key, { body: exact }));
+    expect(await body(response)).toEqual({ result: "accepted" });
+    expect(r.upstream.requests).toHaveLength(1);
+    expect(r.upstream.requests[0]?.body).toEqual(exact);
   });
 
-  it("applies a larger cap to register than to challenge, and none to routes without a body", async () => {
+  it("refuses a push of 8193 bytes before the signature, any bucket or the relay", async () => {
+    const key = await generateTestKey();
     const r = rig();
-    expect((await r.handle(post("/v1/challenge", new Uint8Array(1025)))).status).toBe(413);
+    const over = paddedEnvelopeBytes(key, 8193);
+    // The signature is valid; a wrong one must not change the answer either.
+    for (const request of [await pushRequest(key, { body: over }), await pushRequest(key, { body: over, signature: "AAAA" })]) {
+      const response = await r.handle(request);
+      expect(response.status).toBe(200);
+      expect(await body(response)).toEqual(TOO_LARGE);
+    }
+    for (const urgency of URGENCIES) {
+      expect(r.limiters.server[urgency].calls).toEqual([]);
+    }
+    expect(r.upstream.requests).toHaveLength(0);
+  });
+
+  it("no longer applies the provider's 4096-byte payload limit to the envelope", async () => {
+    // The largest valid alert is about 5 KB as an envelope (contract README, section 12).
+    const key = await generateTestKey();
+    for (const size of [4096, 4097, 5000]) {
+      const r = rig();
+      const response = await r.handle(await pushRequest(key, { body: paddedEnvelopeBytes(key, size) }));
+      expect(await body(response), String(size)).toEqual({ result: "accepted" });
+    }
+  });
+
+  it.each([
+    ["/v1/challenge", 1024],
+    ["/v1/register", 16 * 1024],
+  ])("applies the cap of %s: %d bytes pass, one more is refused", async (path, cap) => {
+    const r = rig();
+    expect((await r.handle(post(path, new Uint8Array(cap)))).status).toBe(200);
+    expect(r.upstream.requests).toHaveLength(1);
+    const over = await r.handle(post(path, new Uint8Array(cap + 1)));
+    expect(over.status).toBe(200);
+    expect(await body(over)).toEqual(TOO_LARGE);
+    expect(r.upstream.requests).toHaveLength(1);
+  });
+
+  it("applies a larger cap to register than to challenge", async () => {
+    const r = rig();
+    expect((await r.handle(post("/v1/challenge", new Uint8Array(1025)))).status).toBe(200);
+    expect(r.upstream.requests).toHaveLength(0);
     expect((await r.handle(post("/v1/register", new Uint8Array(1025)))).status).toBe(200);
-    expect((await r.handle(post("/v1/register", new Uint8Array(16 * 1024 + 1)))).status).toBe(413);
+    expect(r.upstream.requests).toHaveLength(1);
   });
 });
-
 describe("method and path allowlist", () => {
   it.each([
     ["GET", "/"],
@@ -210,7 +352,7 @@ describe("method and path allowlist", () => {
     const r = rig();
     const response = await r.handle(new Request(`https://${HOST}${path}`, { method }));
     expect(response.status).toBe(404);
-    expect(await body(response)).toMatchObject({ result: "rejected" });
+    expect(await response.text()).toBe("");
     expect(r.upstream.requests).toHaveLength(0);
     expect(r.limiters.ip.calls).toEqual([]);
   });
@@ -242,7 +384,7 @@ describe("method and path allowlist", () => {
     const r = rig();
     const response = await r.handle(new Request(`http://${HOST}/v1/challenge`, { method: "POST", body: "{}" }));
     expect(response.status).toBe(403);
-    expect(await body(response)).toEqual({ result: "rejected", reason: "https_only" });
+    expect(await response.text()).toBe("");
     expect(r.upstream.requests).toHaveLength(0);
   });
 
@@ -286,11 +428,11 @@ describe("routing to the relay functions", () => {
     expect((await r.handle(get("/healthz"))).status).toBe(503);
   });
 
-  it("answers an envelope for another app with rejected, before any limiter", async () => {
+  it("answers an envelope for another app with rejected / app_mismatch, before any limiter", async () => {
     const key = await generateTestKey();
     const r = rig();
     const response = await r.handle(await pushRequest(key, { app: "someone-else" }));
-    expect(await body(response)).toEqual({ result: "rejected", reason: "wrong_app" });
+    expect(await body(response)).toEqual({ result: "rejected", reason: "app_mismatch" });
     for (const urgency of URGENCIES) {
       expect(r.limiters.server[urgency].calls).toEqual([]);
     }
