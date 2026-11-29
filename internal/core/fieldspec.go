@@ -85,9 +85,13 @@ func (s FieldSpec) names() []string {
 }
 
 // Validate checks one JSON object against the spec. raw must already have passed
-// checkStrictJSON (the envelope's does). The error is ReasonBadState and carries
-// no part of the value.
+// checkStrictJSON (the envelope's does); Validate screens it again, so a caller that
+// skipped the screening cannot let a duplicate key through. The error is ReasonBadState
+// and carries no part of the value.
 func (s FieldSpec) Validate(raw []byte) error {
+	if checkStrictJSON(raw) != nil {
+		return ReasonBadState
+	}
 	members, err := decodeObject(raw, s.names()...)
 	if err != nil {
 		return ReasonBadState

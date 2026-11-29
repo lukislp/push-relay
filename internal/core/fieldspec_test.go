@@ -34,6 +34,8 @@ func TestFieldSpecValidatesEveryKind(t *testing.T) {
 		{"integer at the minimum", `{"n":-5}`, true},
 		{"free text of multi-byte characters counts characters", `{"n":0,"t":"äöüß"}`, true},
 		{"required missing", `{"b":true}`, false},
+		{"duplicate member", `{"n":0,"n":1}`, false},
+		{"invalid UTF-8 in free text", "{\"n\":0,\"t\":\"\xff\"}", false},
 		{"unknown member", `{"n":0,"z":1}`, false},
 		{"member name case", `{"N":0}`, false},
 		{"integer above max", `{"n":6}`, false},
