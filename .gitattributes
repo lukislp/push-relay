@@ -1,0 +1,9 @@
+# Text files are stored and checked out with LF, on every platform.
+* text=auto eol=lf
+
+# Binary files are never normalised.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
