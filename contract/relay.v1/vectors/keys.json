@@ -1,0 +1,47 @@
+{
+  "warning": "TEST ONLY. Every key, seed, token and nonce in this file is derived from a public label and protects nothing. Produced by tools/vectors; do not edit by hand.",
+  "derivation": "Every 32-byte value is SHA-256('relay.v1 TEST ONLY ' || label). The Ed25519 seeds are derived from the labels 'server A seed' and 'server B seed'. A server id is b64(SHA-256(public key)).",
+  "host": "push.example.test",
+  "t0": 1795467000,
+  "server_a": {
+    "seed_hex": "e3fe1459f97aa8d61155df9915b939f2e2cf2369f7178f2ca2f3f0cc52e109db",
+    "public_b64": "LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE",
+    "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE"
+  },
+  "server_b": {
+    "seed_hex": "336a9e52fe0bf1ae43b68c363de182779bcb0e6b63dc148780653c551baae2a6",
+    "public_b64": "ENYEh8B5lnNLWE6gauj2O9YnnNkhR4_AjMde8ZTfO5g",
+    "server_id": "y4J1wmb7-jxobk1feAYQ1P_jpbv4C65Wqxmc61UiDfk"
+  },
+  "rings": {
+    "challenge": {
+      "current": "k1",
+      "keys_hex": {
+        "k0": "fd5fe7b1cadb04bb2a900ab25d4a3871fd5cf07a4747243eac1494e173ee6594",
+        "k1": "c491a55f7718eda02def08335308219ead8db5b827e2a5729130ed0cc44a918d"
+      }
+    },
+    "device_ref": {
+      "current": "k1",
+      "keys_hex": {
+        "k0": "fc1bb4d159046caac288c58fb3d8906cda0e6af2ca2517d9cf9007f5f1ebd9ea",
+        "k1": "5d6df0ed86012a10928c95eee118a259e841f29e1e464ae5cbd33e9be0f48fb7"
+      }
+    },
+    "foreign_ticket": {
+      "current": "k1",
+      "keys_hex": {
+        "k0": "4f458f85668865bbf578dd57c57ef3c4e259599a6c27f9295a55e8348b2e347a",
+        "k1": "63dd92cd2fb1fffda6e99072ead2a2e1e4a92b9deb0add949142a77d7e157fa8"
+      }
+    },
+    "ticket": {
+      "current": "k1",
+      "keys_hex": {
+        "k0": "967bd56c2af97998f04ddc26a10d11f85b9e87df255ff8ac8e24aa7e0cdf2188",
+        "k1": "92739146b2e138533586d375c9e258031b4d2d7d3d9b3eeee088fac73f000aae"
+      }
+    }
+  },
+  "content_key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d"
+}

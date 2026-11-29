@@ -1,0 +1,270 @@
+{
+  "warning": "TEST ONLY. Every key, seed, token and nonce in this file is derived from a public label and protects nothing. Produced by tools/vectors; do not edit by hand.",
+  "description": "Ticket seal and open (README, 'Ticket'). Ring: keys.json rings.ticket (open cases with ring 'foreign_ticket' are not used; wrong_ring is sealed with it and opened with 'ticket'). Seal vectors fix the nonce so the exact string is reproducible; payload_json is the plaintext. Readers of a ticket must not depend on member order. expect is valid, expired (authentic, returned with the content), invalid, unknown_kid or malformed. renewable is true when now is before expiry + 60 days.",
+  "ring": "ticket",
+  "seal": [
+    {
+      "name": "seal_default",
+      "description": "All three types, production.",
+      "kid": "k1",
+      "nonce_hex": "9039707555d6a9897292d83b",
+      "ticket": {
+        "app": "example-app",
+        "platform": "ios",
+        "env": "production",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "background",
+          "liveactivity"
+        ],
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "attested_key": "BBCNAsaj8DsZYomezDp7QQUFqHpeMRmyzvioc-og-xhd-nRukHq5qivtJdg3HrFJ__AbJpY3D6Svcx9gV7WfjZY",
+        "iat": 1795380600,
+        "exp": 1797972600
+      },
+      "payload_json": "{\"v\":1,\"app\":\"example-app\",\"platform\":\"ios\",\"env\":\"production\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\",\"liveactivity\"],\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"key\":\"BBCNAsaj8DsZYomezDp7QQUFqHpeMRmyzvioc-og-xhd-nRukHq5qivtJdg3HrFJ__AbJpY3D6Svcx9gV7WfjZY\",\"iat\":1795380600,\"exp\":1797972600}",
+      "expect_ticket": "t1.k1.kDlwdVXWqYlyktg7oDdBOcZXVpzag9rsIOYwgG6hB8Q8kK16s1L-jCaywGisX86Xoyo3FRBQdex6TsBzh8ph7N9U3rpaCISs0rdnA7cHV2tf4P3XuWuotjxpL0_w-nZH8cBYEFMWfuFvuyzjiA40PTR0FgKI-zsjktbswy-gIGBuwChKaJHNwSnkVDOeQDut_L8pyrAhq00bjgHPAKfi1-3mAgBwzC2uHnqhhXKLCwAfl31umTRvtf9a8YUp0IEjiYOWwI3fEGZgrgdQ0UiidVDx9BeVO9mNJd43ZUsVcaJf62niCPAuWRRNIrOGpAJtTsz32k9XOVVvwh8C1SDX1_9MuWK0_FyBZJSjNTAitEzlRh7RLC0G7irI6-DLswqr4YckgwUTU3Sb2fgYiy24A3qKJvJy1G2ApeTpqOsXyWGunTJ1bNErF7xaRq7jLTOOeDQEJOQm5fdD7EG8sCfWUvr3Tb3cMVCWNvU8JyYnm3swVeTBNO2MRm23DoqvU9wP8UYgjib1EeRAgT0m-5PHnA"
+    },
+    {
+      "name": "seal_two_types",
+      "description": "Two types, development.",
+      "kid": "k1",
+      "nonce_hex": "dc570e47db0d6216c064ba8f",
+      "ticket": {
+        "app": "example-app",
+        "platform": "ios",
+        "env": "development",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "liveactivity"
+        ],
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "attested_key": "BBCNAsaj8DsZYomezDp7QQUFqHpeMRmyzvioc-og-xhd-nRukHq5qivtJdg3HrFJ__AbJpY3D6Svcx9gV7WfjZY",
+        "iat": 1795380600,
+        "exp": 1797972600
+      },
+      "payload_json": "{\"v\":1,\"app\":\"example-app\",\"platform\":\"ios\",\"env\":\"development\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"liveactivity\"],\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"key\":\"BBCNAsaj8DsZYomezDp7QQUFqHpeMRmyzvioc-og-xhd-nRukHq5qivtJdg3HrFJ__AbJpY3D6Svcx9gV7WfjZY\",\"iat\":1795380600,\"exp\":1797972600}",
+      "expect_ticket": "t1.k1.3FcOR9sNYhbAZLqPZBzYrQfgqM9otc0tH-8kWboox12oBWrNHR8binMCHUuBdc4xNBE8mgJiQS3ZCocEi324d2b7ZO8H2SYPzrD1X3vUqKGynI4YdamalAaOg7xNKlAXUSy0WhY2J4jqcszDuAz_-HjnXQQoV_fvgqZlElKGxbnYWYWAlPRUCmdHzTbBhK2cSugq7EUmzc8oc0MFgaT6XzmBTQ_VWUNpDTCUMSN_jHB307NoZPy3X_W4NkPbTkVTFRwpx46PCGNtehm4UcbID_3qFunqUwisj7vQr67vRyVefzFPqJU86IwNp0QNV7OaFPGF6hQfU9VCv21LGuCWLKsl-PSVzh53DFxA671UqeiiWw-E-gCpWwIZGnEM5CujnDsDlXQpV7zEWRAv6io3YwLuRyRebQNvyluVYsFhuoW8q0-hs6PUfBCkkeVLLXyQlfyqLWfDGoc7iZpLb2FS_reUU_O2H0PT_jS0Pw8IkWzvxI6tndehNhf-dUqsb8EmziY65g"
+    }
+  ],
+  "open": [
+    {
+      "name": "valid",
+      "description": "Opens with the current key.",
+      "ring": "ticket",
+      "ticket": "t1.k1.57boqf6jVQLcoKI3YXZUpwHei1a0Ybp6N7xR6VPxFlK_3qvQ_jSFlroo_2C_Gstz491Bt-BB_Rc77WPnj8G7bAOcOYiE0aC6wxDZvc7g9EfPGvcmYszh2IlfVco37kYzmJPGgpj7xJ9GA1BUJPSLqzPdrLwFMCuDrgmUGoccZXGlE_H54shEjp38BPqZGb_l0IEhdrq5wCe2gw6XE_LfMVfeIWpOJyTS3miVntcu-UNpEFXatctdan11ESeArMd5k0Fik2GMe3q3wDYXpwsJVUR2zh5i23ED-3J4wsth0Wq-xruP-sUlfHvIy5cLsb2DD90NVkJD0AmL2DBUV0kMoBI9shzqBRhXh_3bAOeD98EPhVYyh2bUhOybVT99MXn9W5wtFndEkt4m0uOqfRl4d5hKRq9GUyUfIVSQdwbMr0iBTpjpELPfDy5z0WOuv6QAHp-1lJ9VtgwZMmsy1_17ds8VuPXtAYaxcfhp-_SOxYx-jjiNWNOoJj2RXuYwsYfQ_fkqdOqDfF1I9kEdBo-VXw",
+      "now": 1795467000,
+      "expect": "valid",
+      "content": {
+        "app": "example-app",
+        "platform": "ios",
+        "env": "production",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "background",
+          "liveactivity"
+        ],
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "attested_key": "BBCNAsaj8DsZYomezDp7QQUFqHpeMRmyzvioc-og-xhd-nRukHq5qivtJdg3HrFJ__AbJpY3D6Svcx9gV7WfjZY",
+        "iat": 1795380600,
+        "exp": 1797972600
+      },
+      "renewable": true
+    },
+    {
+      "name": "valid_with_previous_key",
+      "description": "Sealed with k0, which the ring still holds.",
+      "ring": "ticket",
+      "ticket": "t1.k0.KWPaKH8ny4LTI0p6niQnD_6XX9ajn8hdMt9K_6GFveYa_m3ktwaCyT9zPNE4mW6FwMhXEwhqUc2ibr6XEjYcWYIenpOA_-sRQn2zoK2-pFiGI0_emGe_hix2A1KPYMKYFnoXi1mqp-NbpcllyDbJTM7OBUB6UKvHUHGLF6FglVH7_14SsqLWbVDJzDXyxlJYkxE6foNw-C3jerUZfjE57Msadi4-AoEae3kfcdcQw_sOYiKOM5W-smTxmApVqYLlSWfslMAeP3fobSJZQ6ghm_EJSzI2x9HPzlEnb8Ct59WhcvCwW8Dn-iFAqfIKZgCnaspAeoYOzZe275wMhq3fszl2VK9iGdLduMsKpfL1rabHXK6LFlBn4KMJW6ZtVQqoVOeEs5pMzXGAZlYJIQACa0BMzu3AbTOS2vn7MF_8C65L_B-KPTXBNy5X6ri4T-7_7ID24JLM9Z1ppmnB0UQ7vpebxVWMO9lErJAMpDYbUy5iNP-RkSpCWoP2MqQm7wQmcuk0MuLGYMsa8MPWFr1HUA",
+      "now": 1795467000,
+      "expect": "valid",
+      "content": {
+        "app": "example-app",
+        "platform": "ios",
+        "env": "production",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "background",
+          "liveactivity"
+        ],
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "attested_key": "BBCNAsaj8DsZYomezDp7QQUFqHpeMRmyzvioc-og-xhd-nRukHq5qivtJdg3HrFJ__AbJpY3D6Svcx9gV7WfjZY",
+        "iat": 1795380600,
+        "exp": 1797972600
+      },
+      "renewable": true
+    },
+    {
+      "name": "valid_last_second",
+      "description": "One second before the expiry.",
+      "ring": "ticket",
+      "ticket": "t1.k1.57boqf6jVQLcoKI3YXZUpwHei1a0Ybp6N7xR6VPxFlK_3qvQ_jSFlroo_2C_Gstz491Bt-BB_Rc77WPnj8G7bAOcOYiE0aC6wxDZvc7g9EfPGvcmYszh2IlfVco37kYzmJPGgpj7xJ9GA1BUJPSLqzPdrLwFMCuDrgmUGoccZXGlE_H54shEjp38BPqZGb_l0IEhdrq5wCe2gw6XE_LfMVfeIWpOJyTS3miVntcu-UNpEFXatctdan11ESeArMd5k0Fik2GMe3q3wDYXpwsJVUR2zh5i23ED-3J4wsth0Wq-xruP-sUlfHvIy5cLsb2DD90NVkJD0AmL2DBUV0kMoBI9shzqBRhXh_3bAOeD98EPhVYyh2bUhOybVT99MXn9W5wtFndEkt4m0uOqfRl4d5hKRq9GUyUfIVSQdwbMr0iBTpjpELPfDy5z0WOuv6QAHp-1lJ9VtgwZMmsy1_17ds8VuPXtAYaxcfhp-_SOxYx-jjiNWNOoJj2RXuYwsYfQ_fkqdOqDfF1I9kEdBo-VXw",
+      "now": 1797972599,
+      "expect": "valid",
+      "content": {
+        "app": "example-app",
+        "platform": "ios",
+        "env": "production",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "background",
+          "liveactivity"
+        ],
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "attested_key": "BBCNAsaj8DsZYomezDp7QQUFqHpeMRmyzvioc-og-xhd-nRukHq5qivtJdg3HrFJ__AbJpY3D6Svcx9gV7WfjZY",
+        "iat": 1795380600,
+        "exp": 1797972600
+      },
+      "renewable": true
+    },
+    {
+      "name": "expired_at_expiry",
+      "description": "Expired at the expiry second.",
+      "ring": "ticket",
+      "ticket": "t1.k1.57boqf6jVQLcoKI3YXZUpwHei1a0Ybp6N7xR6VPxFlK_3qvQ_jSFlroo_2C_Gstz491Bt-BB_Rc77WPnj8G7bAOcOYiE0aC6wxDZvc7g9EfPGvcmYszh2IlfVco37kYzmJPGgpj7xJ9GA1BUJPSLqzPdrLwFMCuDrgmUGoccZXGlE_H54shEjp38BPqZGb_l0IEhdrq5wCe2gw6XE_LfMVfeIWpOJyTS3miVntcu-UNpEFXatctdan11ESeArMd5k0Fik2GMe3q3wDYXpwsJVUR2zh5i23ED-3J4wsth0Wq-xruP-sUlfHvIy5cLsb2DD90NVkJD0AmL2DBUV0kMoBI9shzqBRhXh_3bAOeD98EPhVYyh2bUhOybVT99MXn9W5wtFndEkt4m0uOqfRl4d5hKRq9GUyUfIVSQdwbMr0iBTpjpELPfDy5z0WOuv6QAHp-1lJ9VtgwZMmsy1_17ds8VuPXtAYaxcfhp-_SOxYx-jjiNWNOoJj2RXuYwsYfQ_fkqdOqDfF1I9kEdBo-VXw",
+      "now": 1797972600,
+      "expect": "expired",
+      "content": {
+        "app": "example-app",
+        "platform": "ios",
+        "env": "production",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "background",
+          "liveactivity"
+        ],
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "attested_key": "BBCNAsaj8DsZYomezDp7QQUFqHpeMRmyzvioc-og-xhd-nRukHq5qivtJdg3HrFJ__AbJpY3D6Svcx9gV7WfjZY",
+        "iat": 1795380600,
+        "exp": 1797972600
+      },
+      "renewable": true
+    },
+    {
+      "name": "expired_renewable_59_days",
+      "description": "Expired 59 days ago: still renewable.",
+      "ring": "ticket",
+      "ticket": "t1.k1.HJBVj-kz6WeYjwxjvvw8SJ0nsX-5ot4R2uDWACrOrRE-AA0gxvvaVRFKDsEQ-Q6Xkuxf1y4qtywVsw8RfRoOJ00hsr3iTOvaTZHeh5UOm9SV3jWQpRzhwMXjX05IH-rrOEkph_Gsa4YglWF2CgjDb_dRbRdLtDR9uzkuv2tHUifKcVh5zwqoIvJOTYpVGYXn6B-1vVFMYVObNdwPLh2SdGrYikQl4VeOWSWDfspbjCMOPqpIpWtssGq1U76MOeV9qGrkQsQa4J7bWCNVVtOw2QYND51JpZFCc5X4moNCjphGAEmq1YgY3pO0JF0Pv49UMQn83JSvmhnA8dj1YgyjWh5sO2dyYgc7JFmxw7cZWEnd0nCYVX93hfq6S5yTNFbj9oiggu2LzPnZZabQak7poK3QuKQe_icfnIzB4gyS-58KI4Qj5ZZiLxWbKVSyFyvp4NQtIHV5ZZm8UVmPguqyheOCYFjxNrVVXl4l06sZZMdeoUdcyQGm4uWLkaLIuP1lE-JIOKmSgLGySlEojpQuog",
+      "now": 1795467000,
+      "expect": "expired",
+      "content": {
+        "app": "example-app",
+        "platform": "ios",
+        "env": "production",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "background",
+          "liveactivity"
+        ],
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "attested_key": "BBCNAsaj8DsZYomezDp7QQUFqHpeMRmyzvioc-og-xhd-nRukHq5qivtJdg3HrFJ__AbJpY3D6Svcx9gV7WfjZY",
+        "iat": 1787777400,
+        "exp": 1790369400
+      },
+      "renewable": true
+    },
+    {
+      "name": "expired_not_renewable_61_days",
+      "description": "Expired 61 days ago: the app must attest again.",
+      "ring": "ticket",
+      "ticket": "t1.k1.HLB5OHxmYZXVNynHLsfNkVL3bKLRvey91_IDQiGc2xmqzk-fvhr4UEMw26jwRV4Y8SvRxO9U-WkEARSRW-ObkA7V_9d_rw7ZlxQnCj991bjkQprNAJ41Jil-O2H-c0U6bf2TjPTkdyFyfucxpEdal5fuJMu773bGd4NtV-pB40yFXHtO2c5YLfW50ynRCMxbUqD73_J1PEVmzt4LW0LG_FZFqLWNchMuyEClJK3IuPPGlKOiQQ5TvVG5XohLxOoYAU2J-YuugR7W_hfYRESZT5nIZuxKU-XBPtB4L0KdRuxBho77uVoQvvFg5OUoPsxklCtyxvJyTkWve-K4II_IDxZyRob0RIiioc2fpMadZ7Vl0dC4weigomAA8cKL2EQwjFxA8KzpugDt7oSDLbQnjNu8uihCyXXvvLcj8KMBFHQxHeT90RD_88ME62ZXYx2oVYRLC5NiiSRm4u9v__eqj2_4sJDpMuGCLaBmDvUYp6eiCCBdWrkoMWUKZnAVLyMERGBzwM_TwJpRoLNHg_r5BQ",
+      "now": 1795467000,
+      "expect": "expired",
+      "content": {
+        "app": "example-app",
+        "platform": "ios",
+        "env": "production",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "background",
+          "liveactivity"
+        ],
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "attested_key": "BBCNAsaj8DsZYomezDp7QQUFqHpeMRmyzvioc-og-xhd-nRukHq5qivtJdg3HrFJ__AbJpY3D6Svcx9gV7WfjZY",
+        "iat": 1787604600,
+        "exp": 1790196600
+      },
+      "renewable": false
+    },
+    {
+      "name": "wrong_ring",
+      "description": "Sealed under another ring that has the same kids.",
+      "ring": "ticket",
+      "ticket": "t1.k1.yUzzUsMjysiNL_W2nK-tak1YXIuDktjt6_vrQrogUJOrrpD_Lu0whOEi36tzw7teHscIY9WWYawtaN8N6OYuh_Gf_a3dctp6oORVh4dTxye0m7_yalDdvQwvNjmGkzgRJUDjJB1cYJdryMO89F-6lfOh__YsBo3cqreW6eaZAJ_E-tsItI034WeS8pARIS-uozhp_ycrK-ZbIeUCVziEbGhO9DRRun1sUzdqL38yAQheQ5w6epa9ZkXIReqXNrdoRVw7Q4l5Vdrg_gvDmiPK0BleUhTGUXB2z_jr-C5NhesRgarxN4VSywfjl3Pi1xxnxSiYhvmwQbgICDJKQNlnADObPB7p-wMOymBVvEOHfx9GqBMRnxiGUiFRCjaRo6TPnekmZoq79sQ_x9jR6Vp9_N4xEGXrbF1SSzRWyNnzI4HU9XCidjLtNdxTxt9oenL68M8uWDeLeiG2anlNqScybn8sidReYGdCYiz-WGRar9XhnDWfNP81gPLFXPwOENtOgBb-wRiqIlX8ztMuJSVm4g",
+      "now": 1795467000,
+      "expect": "invalid"
+    },
+    {
+      "name": "tampered_ciphertext",
+      "description": "Last character of the sealed blob changed.",
+      "ring": "ticket",
+      "ticket": "t1.k1.57boqf6jVQLcoKI3YXZUpwHei1a0Ybp6N7xR6VPxFlK_3qvQ_jSFlroo_2C_Gstz491Bt-BB_Rc77WPnj8G7bAOcOYiE0aC6wxDZvc7g9EfPGvcmYszh2IlfVco37kYzmJPGgpj7xJ9GA1BUJPSLqzPdrLwFMCuDrgmUGoccZXGlE_H54shEjp38BPqZGb_l0IEhdrq5wCe2gw6XE_LfMVfeIWpOJyTS3miVntcu-UNpEFXatctdan11ESeArMd5k0Fik2GMe3q3wDYXpwsJVUR2zh5i23ED-3J4wsth0Wq-xruP-sUlfHvIy5cLsb2DD90NVkJD0AmL2DBUV0kMoBI9shzqBRhXh_3bAOeD98EPhVYyh2bUhOybVT99MXn9W5wtFndEkt4m0uOqfRl4d5hKRq9GUyUfIVSQdwbMr0iBTpjpELPfDy5z0WOuv6QAHp-1lJ9VtgwZMmsy1_17ds8VuPXtAYaxcfhp-_SOxYx-jjiNWNOoJj2RXuYwsYfQ_fkqdOqDfF1I9kEdBo-VXA",
+      "now": 1795467000,
+      "expect": "invalid"
+    },
+    {
+      "name": "kid_swapped",
+      "description": "kid changed to another kid of the ring: the AAD no longer matches.",
+      "ring": "ticket",
+      "ticket": "t1.k0.57boqf6jVQLcoKI3YXZUpwHei1a0Ybp6N7xR6VPxFlK_3qvQ_jSFlroo_2C_Gstz491Bt-BB_Rc77WPnj8G7bAOcOYiE0aC6wxDZvc7g9EfPGvcmYszh2IlfVco37kYzmJPGgpj7xJ9GA1BUJPSLqzPdrLwFMCuDrgmUGoccZXGlE_H54shEjp38BPqZGb_l0IEhdrq5wCe2gw6XE_LfMVfeIWpOJyTS3miVntcu-UNpEFXatctdan11ESeArMd5k0Fik2GMe3q3wDYXpwsJVUR2zh5i23ED-3J4wsth0Wq-xruP-sUlfHvIy5cLsb2DD90NVkJD0AmL2DBUV0kMoBI9shzqBRhXh_3bAOeD98EPhVYyh2bUhOybVT99MXn9W5wtFndEkt4m0uOqfRl4d5hKRq9GUyUfIVSQdwbMr0iBTpjpELPfDy5z0WOuv6QAHp-1lJ9VtgwZMmsy1_17ds8VuPXtAYaxcfhp-_SOxYx-jjiNWNOoJj2RXuYwsYfQ_fkqdOqDfF1I9kEdBo-VXw",
+      "now": 1795467000,
+      "expect": "invalid"
+    },
+    {
+      "name": "unknown_kid",
+      "description": "kid not in the ring.",
+      "ring": "ticket",
+      "ticket": "t1.k9.57boqf6jVQLcoKI3YXZUpwHei1a0Ybp6N7xR6VPxFlK_3qvQ_jSFlroo_2C_Gstz491Bt-BB_Rc77WPnj8G7bAOcOYiE0aC6wxDZvc7g9EfPGvcmYszh2IlfVco37kYzmJPGgpj7xJ9GA1BUJPSLqzPdrLwFMCuDrgmUGoccZXGlE_H54shEjp38BPqZGb_l0IEhdrq5wCe2gw6XE_LfMVfeIWpOJyTS3miVntcu-UNpEFXatctdan11ESeArMd5k0Fik2GMe3q3wDYXpwsJVUR2zh5i23ED-3J4wsth0Wq-xruP-sUlfHvIy5cLsb2DD90NVkJD0AmL2DBUV0kMoBI9shzqBRhXh_3bAOeD98EPhVYyh2bUhOybVT99MXn9W5wtFndEkt4m0uOqfRl4d5hKRq9GUyUfIVSQdwbMr0iBTpjpELPfDy5z0WOuv6QAHp-1lJ9VtgwZMmsy1_17ds8VuPXtAYaxcfhp-_SOxYx-jjiNWNOoJj2RXuYwsYfQ_fkqdOqDfF1I9kEdBo-VXw",
+      "now": 1795467000,
+      "expect": "unknown_kid"
+    },
+    {
+      "name": "malformed_prefix",
+      "description": "Wrong version tag.",
+      "ring": "ticket",
+      "ticket": "t2.k1.57boqf6jVQLcoKI3YXZUpwHei1a0Ybp6N7xR6VPxFlK_3qvQ_jSFlroo_2C_Gstz491Bt-BB_Rc77WPnj8G7bAOcOYiE0aC6wxDZvc7g9EfPGvcmYszh2IlfVco37kYzmJPGgpj7xJ9GA1BUJPSLqzPdrLwFMCuDrgmUGoccZXGlE_H54shEjp38BPqZGb_l0IEhdrq5wCe2gw6XE_LfMVfeIWpOJyTS3miVntcu-UNpEFXatctdan11ESeArMd5k0Fik2GMe3q3wDYXpwsJVUR2zh5i23ED-3J4wsth0Wq-xruP-sUlfHvIy5cLsb2DD90NVkJD0AmL2DBUV0kMoBI9shzqBRhXh_3bAOeD98EPhVYyh2bUhOybVT99MXn9W5wtFndEkt4m0uOqfRl4d5hKRq9GUyUfIVSQdwbMr0iBTpjpELPfDy5z0WOuv6QAHp-1lJ9VtgwZMmsy1_17ds8VuPXtAYaxcfhp-_SOxYx-jjiNWNOoJj2RXuYwsYfQ_fkqdOqDfF1I9kEdBo-VXw",
+      "now": 1795467000,
+      "expect": "malformed"
+    },
+    {
+      "name": "malformed_two_parts",
+      "description": "No blob.",
+      "ring": "ticket",
+      "ticket": "t1.k1",
+      "now": 1795467000,
+      "expect": "malformed"
+    },
+    {
+      "name": "malformed_blob_too_short",
+      "description": "Blob of 27 bytes: shorter than nonce and tag.",
+      "ring": "ticket",
+      "ticket": "t1.k1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "now": 1795467000,
+      "expect": "malformed"
+    },
+    {
+      "name": "malformed_base64",
+      "description": "Characters outside the alphabet.",
+      "ring": "ticket",
+      "ticket": "t1.k1.!!!",
+      "now": 1795467000,
+      "expect": "malformed"
+    },
+    {
+      "name": "malformed_empty",
+      "description": "Empty string.",
+      "ring": "ticket",
+      "ticket": "",
+      "now": 1795467000,
+      "expect": "malformed"
+    }
+  ]
+}

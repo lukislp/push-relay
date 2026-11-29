@@ -1,0 +1,302 @@
+{
+  "warning": "TEST ONLY. Every key, seed, token and nonce in this file is derived from a public label and protects nothing. Produced by tools/vectors; do not edit by hand.",
+  "description": "Registration body parsing (README, 'Registration') and the attestation hash SHA-256(challenge || 0x0A || body). 'profile' is a file relative to contract/relay.v1/. registration lists the validated values; ticket is empty on a first registration.",
+  "parse": [
+    {
+      "name": "valid_first_registration",
+      "description": "Minimal registration.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": true,
+      "registration": {
+        "app": "example-app",
+        "env": "production",
+        "platform": "ios",
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "ticket": "",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "background"
+        ]
+      }
+    },
+    {
+      "name": "valid_renewal",
+      "description": "Carries the previous ticket.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"ticket\":\"t1.k1.LaWPsylu3ZQPMEPDxUHaQHwtH-jAHtRV81aiageMx0FGmBlw7EXnXNIbxDzTfSIx67-_s0k7D3wwPb5g_ZeboRKqN9QJ8IAvN6NDWfejDaJXHbRdkzuuvH8nw5POe2mmauet4-x5NEeCn9crHUApseftO8YlL4L7pQ3Nse6GuLkmkdFX4k1V0TQUdA84bnntvc_Pqlw4cJqqH86I1fhVSpuDayt-7Yi6PsKf0qsYRuawtUNa0m91JdqvgJtC3w2fiWAlntM0QbuFAgT20t-hez282snjiSZZGzki23nkKsmVWmOfm8SiToA7SFOlpZlN0lmxXM_V1y0nFV4Z3vQB16ww970TQbmtqfA-zCmTPH5EsmdO0AvWQv09BW_lkW9b3ogYurJyGVNIJ7NiL3doqKApD5AgKIeARJz3etcZSHKqv-iWkkDaYtAY72AjAYN9tG07Dn04OCYDuuW_AIKtNCt3nkK7eYSx8FbGP73_5VgUKiG5uXB0Pizl8YmnWT7PK7PoVFHz4xmmRh9bnHfcEQ\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": true,
+      "registration": {
+        "app": "example-app",
+        "env": "production",
+        "platform": "ios",
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "ticket": "t1.k1.LaWPsylu3ZQPMEPDxUHaQHwtH-jAHtRV81aiageMx0FGmBlw7EXnXNIbxDzTfSIx67-_s0k7D3wwPb5g_ZeboRKqN9QJ8IAvN6NDWfejDaJXHbRdkzuuvH8nw5POe2mmauet4-x5NEeCn9crHUApseftO8YlL4L7pQ3Nse6GuLkmkdFX4k1V0TQUdA84bnntvc_Pqlw4cJqqH86I1fhVSpuDayt-7Yi6PsKf0qsYRuawtUNa0m91JdqvgJtC3w2fiWAlntM0QbuFAgT20t-hez282snjiSZZGzki23nkKsmVWmOfm8SiToA7SFOlpZlN0lmxXM_V1y0nFV4Z3vQB16ww970TQbmtqfA-zCmTPH5EsmdO0AvWQv09BW_lkW9b3ogYurJyGVNIJ7NiL3doqKApD5AgKIeARJz3etcZSHKqv-iWkkDaYtAY72AjAYN9tG07Dn04OCYDuuW_AIKtNCt3nkK7eYSx8FbGP73_5VgUKiG5uXB0Pizl8YmnWT7PK7PoVFHz4xmmRh9bnHfcEQ",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "background"
+        ]
+      }
+    },
+    {
+      "name": "token_canonicalised",
+      "description": "Upper-case hex is accepted and returned in lower case.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7F9416226373137D28DDC3E2794130EFCFEF5F2044B86797C08CE1935727C935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": true,
+      "registration": {
+        "app": "example-app",
+        "env": "production",
+        "platform": "ios",
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "ticket": "",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "background"
+        ]
+      }
+    },
+    {
+      "name": "app_mismatch",
+      "description": "The body names another app.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"other-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "app_mismatch",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "platform_unknown",
+      "description": "A platform the contract does not know.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"android\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "bad_platform",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "environment_unknown",
+      "description": "An environment that does not exist.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"staging\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "bad_environment",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "environment_not_accepted",
+      "description": "development, with a profile that accepts production only.",
+      "profile": "vectors/profiles/restricted-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"development\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "bad_environment",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "token_odd_length",
+      "description": "Hex of odd length.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c93\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "bad_token",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "token_not_hex",
+      "description": "Characters outside hex.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "bad_token",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "token_too_short",
+      "description": "8 bytes.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "bad_token",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "types_empty",
+      "description": "No type wanted.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[]}",
+      "valid": false,
+      "result": {
+        "reason": "type_not_allowed",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "types_unknown",
+      "description": "A type the contract does not know.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"sms\"]}",
+      "valid": false,
+      "result": {
+        "reason": "type_not_allowed",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "types_duplicate",
+      "description": "The same type twice.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"alert\"]}",
+      "valid": false,
+      "result": {
+        "reason": "type_not_allowed",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "server_id_bad",
+      "description": "Not 32 bytes in base64url.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"abc\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "bad_server_id",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "ticket_not_a_ticket",
+      "description": "A renewal ticket without the t1 tag.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"ticket\":\"hello\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "bad_ticket",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "unknown_member",
+      "description": "A member the contract does not define.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"extra\":1,\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "unknown_field",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "member_name_case",
+      "description": "Member names match exactly: 'App' is unknown.",
+      "profile": "example-profile.json",
+      "body": "{\"App\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "unknown_field",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "duplicate_member",
+      "description": "token twice.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"00\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "duplicate_key",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "null_member",
+      "description": "null is never accepted as 'absent'.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":null}",
+      "valid": false,
+      "result": {
+        "reason": "malformed",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "member_missing",
+      "description": "No token.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "malformed",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "not_an_object",
+      "description": "A JSON array.",
+      "profile": "example-profile.json",
+      "body": "[]",
+      "valid": false,
+      "result": {
+        "reason": "malformed",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "too_large",
+      "description": "4097 bytes.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"ticket\":\"t1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "too_large",
+        "result": "rejected"
+      }
+    }
+  ],
+  "hash": [
+    {
+      "name": "compact_body",
+      "description": "Challenge, a line feed (0x0A), then the body bytes.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "sha256_hex": "de48865e9e5a4995aac19202b3021163c48f7608ac5cb423ef0ac9610adab651"
+    },
+    {
+      "name": "body_with_spaces",
+      "description": "A body with insignificant whitespace: hashed as received, never re-serialised.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "body": "{\"app\":\"example-app\" , \"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "sha256_hex": "a40d1827d74c687904c85f3449ac57fe934319dda954075dc8725ead8398824d"
+    },
+    {
+      "name": "body_with_trailing_newline",
+      "description": "A trailing line feed belongs to the body.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}\n",
+      "sha256_hex": "2f4f14c0b50467ba9f00dfddd3ff433a035fe8f6f88c8c83edbc90cc93b95c4c"
+    },
+    {
+      "name": "body_with_crlf",
+      "description": "CR LF inside the body stays as is.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "body": "{\"app\":\"example-app\",\r\n\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "sha256_hex": "8854f35cffbed8471d17f71a8283e18f608623aa3b9fa8a01c32da58ce65bfd8"
+    }
+  ]
+}

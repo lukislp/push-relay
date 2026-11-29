@@ -1,0 +1,244 @@
+{
+  "warning": "TEST ONLY. Every key, seed, token and nonce in this file is derived from a public label and protects nothing. Produced by tools/vectors; do not edit by hand.",
+  "description": "Signature check of VerifySignature (README, 'Signature'). Signing key: keys.json server_a. A case is valid when the signature verifies over the signed message; otherwise result is the answer the relay gives. body_b64 replaces body when the body is not valid UTF-8.",
+  "signed_message": "\"relay.v1\\n\" || host || \"\\n\" || body",
+  "cases": [
+    {
+      "name": "valid",
+      "description": "A correct signature by the key named in pub.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": true,
+      "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE"
+    },
+    {
+      "name": "tampered_body",
+      "description": "The body changed after signing.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":2}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "bad_signature",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "tampered_host",
+      "description": "The host in the request differs from the host that was signed.",
+      "host": "other.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "bad_signature",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "signature_by_another_key",
+      "description": "Signed by server B, but pub names server A.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "7uPM_gy0bGhjHFEcL0e__BY1jEDZi3e2Au5dU00eUQ3lDD-4xIHIMlNwJWP53k9rERl3rHHatTlOnSKE19LNCA",
+      "valid": false,
+      "result": {
+        "reason": "bad_signature",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "malleated_s",
+      "description": "The scalar S replaced by S+L, a second encoding of the same signature. Must be rejected: RFC 8032 requires S < L.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVz-C2HpQTq9hqusK2pOxFWEF6gd87qZTLdfVOzwBcoHHQ",
+      "valid": false,
+      "result": {
+        "reason": "bad_signature",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "signature_empty",
+      "description": "Empty Relay-Signature header.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "",
+      "valid": false,
+      "result": {
+        "reason": "bad_signature",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "signature_too_short",
+      "description": "Signature of 63 bytes.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoH",
+      "valid": false,
+      "result": {
+        "reason": "bad_signature",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "signature_with_padding",
+      "description": "The signature with base64 padding characters, which the contract forbids.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ==",
+      "valid": false,
+      "result": {
+        "reason": "bad_signature",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "signature_with_newline",
+      "description": "The signature with an embedded line feed, which some base64 decoders skip silently.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeW\nXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "bad_signature",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "signature_standard_alphabet",
+      "description": "86 characters of '+', which belong to the standard base64 alphabet, not to base64url.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++",
+      "valid": false,
+      "result": {
+        "reason": "bad_signature",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "host_with_newline",
+      "description": "A host that contains the delimiter of the signed message.",
+      "host": "push.example.test\nx",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "bad_signature",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "pub_missing",
+      "description": "No pub member.",
+      "host": "push.example.test",
+      "body": "{\"v\":1}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "bad_public_key",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "pub_wrong_length",
+      "description": "pub is 31 bytes.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lA\"}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "bad_public_key",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "pub_not_a_string",
+      "description": "pub is a number.",
+      "host": "push.example.test",
+      "body": "{\"pub\":1}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "bad_public_key",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "duplicate_pub",
+      "description": "pub appears twice; the two readings (first wins, last wins) would name different keys.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"ENYEh8B5lnNLWE6gauj2O9YnnNkhR4_AjMde8ZTfO5g\",\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "duplicate_key",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "not_json",
+      "description": "The body is not JSON.",
+      "host": "push.example.test",
+      "body": "not json",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "malformed",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "not_an_object",
+      "description": "The body is a JSON array.",
+      "host": "push.example.test",
+      "body": "[]",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "malformed",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "trailing_data",
+      "description": "A second JSON value after the first.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1} {}",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "malformed",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "invalid_utf8",
+      "description": "A string holding the byte 0xFF.",
+      "host": "push.example.test",
+      "body_b64": "eyJwdWIiOiJMdlpiQ0ltWFRqUTdPUUQ0X2Z6Z05ncnhCSW43QmVseENOemJCY3E4bEdFIiwieCI6Iv8ifQ",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "malformed",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "too_large",
+      "description": "4097 bytes, one over the limit; refused before anything is parsed.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      ",
+      "signature": "1R6SWMX7MG8SJip88BpYKtFk9awmWSbC__l9CkeWXVwROGuMJ9eqLtUPNMdvynZvF6gd87qZTLdfVOzwBcoHDQ",
+      "valid": false,
+      "result": {
+        "reason": "too_large",
+        "result": "rejected"
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "warning": "TEST ONLY. Every key, seed, token and nonce in this file is derived from a public label and protects nothing. Produced by tools/vectors; do not edit by hand.",
+  "description": "device_ref = b64(HMAC-SHA-256(key, token)), the token as its lower-case hex text (README, 'Device reference'). The same token under two keys gives two references.",
+  "cases": [
+    {
+      "name": "k1_token1",
+      "description": "Reference key k1, first token.",
+      "key_hex": "5d6df0ed86012a10928c95eee118a259e841f29e1e464ae5cbd33e9be0f48fb7",
+      "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+      "device_ref": "fzdAWsIbJGxsQ-K5cBylUeDHBTMFxq6L6tsNqx7KWYE"
+    },
+    {
+      "name": "k0_token1",
+      "description": "The same token under key k0: a different reference.",
+      "key_hex": "fc1bb4d159046caac288c58fb3d8906cda0e6af2ca2517d9cf9007f5f1ebd9ea",
+      "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+      "device_ref": "-p80qCp0wL-2LOlt07nJ-Qygsm0GgmkA4TdwHdoEZb4"
+    },
+    {
+      "name": "k1_token2",
+      "description": "Another token under k1.",
+      "key_hex": "5d6df0ed86012a10928c95eee118a259e841f29e1e464ae5cbd33e9be0f48fb7",
+      "token": "b08036dfc6baeedc3ebccc9395c85f8e9a31a75df95cfc478b1a047243c10c13",
+      "device_ref": "6FpLkaShYm13XQf9mRNHbC80i3ePGuKwgcYcuOhncrY"
+    }
+  ]
+}
