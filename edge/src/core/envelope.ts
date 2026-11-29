@@ -1,4 +1,4 @@
-﻿import { PUSH_TYPES, URGENCIES } from "./types.js";
+import { PUSH_TYPES, URGENCIES } from "./types.js";
 import type { PushType, Urgency } from "./types.js";
 
 /** The only fields of an envelope the worker reads. Everything else is the relay's business. */

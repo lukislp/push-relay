@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import wrangler from "../wrangler.json";
 
 const core = import.meta.glob("../src/core/*.ts", { query: "?raw", import: "default", eager: true });

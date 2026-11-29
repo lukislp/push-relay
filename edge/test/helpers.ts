@@ -1,4 +1,4 @@
-﻿// Test helpers. Every key here is generated inside the test run and protects nothing (test only).
+// Test helpers. Every key here is generated inside the test run and protects nothing (test only).
 
 import { encodeBase64Url } from "../src/core/base64url.js";
 import { parseConfig } from "../src/core/config.js";

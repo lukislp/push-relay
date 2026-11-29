@@ -1,4 +1,4 @@
-﻿// The one Vite feature the architecture test uses; the types are declared here so that vite
+// The one Vite feature the architecture test uses; the types are declared here so that vite
 // itself need not be a direct dependency.
 interface ImportMeta {
   glob(

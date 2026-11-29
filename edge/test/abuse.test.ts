@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { URGENCIES } from "../src/core/types.js";
 import { APP, HOST, generateTestKey, get, jsonResult, post, pushRequest, rig } from "./helpers.js";
 

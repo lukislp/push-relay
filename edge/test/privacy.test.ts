@@ -1,4 +1,4 @@
-﻿import { env } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createUpstream } from "../src/adapters/upstream.js";
 import { ConfigError } from "../src/core/config.js";
