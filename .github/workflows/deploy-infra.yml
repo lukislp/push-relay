@@ -67,8 +67,9 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
-          # The state bucket and region are environment variables, so the
-          # allow-list follows them. Untested until the owner configures AWS.
+          # The state bucket is an environment variable, so the allow-list follows
+          # it. Each region's provider validates its credentials against that
+          # region's own STS endpoint, so both are listed.
           allowed-endpoints: >
             api.github.com:443
             github.com:443
@@ -76,7 +77,8 @@ jobs:
             release-assets.githubusercontent.com:443
             registry.opentofu.org:443
             get.opentofu.org:443
-            sts.${{ vars.AWS_REGION }}.amazonaws.com:443
+            sts.eu-central-1.amazonaws.com:443
+            sts.eu-west-1.amazonaws.com:443
             ${{ vars.TF_STATE_BUCKET }}.s3.${{ vars.AWS_REGION }}.amazonaws.com:443
             lambda.eu-central-1.amazonaws.com:443
             lambda.eu-west-1.amazonaws.com:443
@@ -184,7 +186,8 @@ jobs:
             release-assets.githubusercontent.com:443
             registry.opentofu.org:443
             get.opentofu.org:443
-            sts.${{ vars.AWS_REGION }}.amazonaws.com:443
+            sts.eu-central-1.amazonaws.com:443
+            sts.eu-west-1.amazonaws.com:443
             ${{ vars.TF_STATE_BUCKET }}.s3.${{ vars.AWS_REGION }}.amazonaws.com:443
             lambda.eu-central-1.amazonaws.com:443
             lambda.eu-west-1.amazonaws.com:443
