@@ -47,7 +47,7 @@ res, err := gw.Deliver(ctx, push) // (core.Result, error)
 | `Token` (device token, or the activity token for a Live Activity) | path `/3/device/<token>`, hex validated again |
 | `Type` | `apns-push-type`: `alert`, `background`, `liveactivity` |
 | `Type`, `Config.BundleID` | `apns-topic`: bundle id; for Live Activity `<bundle id>.push-type.liveactivity` |
-| `Type`, `Urgency` | `apns-priority`: background always `5`; alert and Live Activity `5` for `normal`, `10` for `time_sensitive` and `critical` |
+| `Type`, `Urgency` | `apns-priority`: alert always `10`; background always `5`; Live Activity `5` for `normal`, `10` for `time_sensitive` and `critical` (see "Priority" below) |
 | `TTL`, clock | `apns-expiration`: `0` for a TTL of 0 (deliver once, do not store), else clock + TTL as Unix seconds |
 | `Collapse` | `apns-collapse-id`, 1 to 64 characters of base64url; anything else is refused, never cut |
 | `ID` (16 bytes) | `apns-id`: the bytes as a lower-case UUID, so a retry carries the same id |
@@ -55,6 +55,28 @@ res, err := gw.Deliver(ctx, push) // (core.Result, error)
 
 No other header is sent (not even `User-Agent`). The payload is built from explicit structs: member order is
 fixed, output is compact, and no value is ever used as a member name.
+
+### Priority
+
+Apple, "Sending notification requests to APNs"
+(https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns):
+
+- `apns-priority`: "If you omit this header, APNs sets the notification priority to `10`. Specify `10` to
+  send the notification immediately. Specify `5` to send the notification based on power considerations on
+  the user's device."
+- Push type `alert`: "If the notification requires immediate action from the user, set notification
+  priority to `10`; otherwise use `5`."
+- Push type `background`: "Always use priority `5`. Using priority `10` is an error."
+- Live Activity: priority `5` or `10`; `5` "doesn't count toward the budget" of updates per hour (ActivityKit
+  page).
+
+Apple forbids `10` only for background pushes. For an alert the text recommends `5` when no immediate action
+is needed, which would let the provider delay the push for power reasons. The relay's alerts are
+user-visible notifications (reminders, alarms) that must not arrive minutes late, so the adapter always sends
+alerts with `10`: the choice is the relay's, not Apple's rule. Urgency still drives the interruption level and
+the sound of an alert, not the delivery priority. Live Activity updates keep the budget-friendly `5` for
+`normal`: a server that needs a prompt Live Activity update (a phase change with an alert) must send it with
+`time_sensitive`.
 
 ### Alert
 

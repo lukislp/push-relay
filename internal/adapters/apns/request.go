@@ -107,9 +107,11 @@ func (c *Config) servesEnvironment(e core.Environment) bool {
 // priorityFor maps type and urgency to apns-priority.
 //
 //   - background: always 5. The provider calls any other value an error.
-//   - alert and Live Activity: 10 ("immediately") for time_sensitive and critical,
-//     5 (considerate of the device's power) for normal. For a Live Activity, 5 also
-//     does not count toward the system's hourly update budget.
+//   - alert: always 10, whatever the urgency. An alert is a user-visible notification
+//     (a reminder, an alarm) and must not be delayed for power reasons. The urgency
+//     drives the interruption level and the sound in the payload, not the priority.
+//   - Live Activity: 10 for time_sensitive and critical, 5 for normal. 5 does not
+//     count toward the system's hourly update budget.
 //
 // The provider documents 1 as well (prevent waking the device); the relay never uses it.
 func priorityFor(t core.PushType, u core.Urgency) (string, bool) {
@@ -121,7 +123,9 @@ func priorityFor(t core.PushType, u core.Urgency) (string, bool) {
 	switch t {
 	case core.TypeBackground:
 		return "5", true
-	case core.TypeAlert, core.TypeLiveActivity:
+	case core.TypeAlert:
+		return "10", true
+	case core.TypeLiveActivity:
 		if u == core.UrgencyNormal {
 			return "5", true
 		}

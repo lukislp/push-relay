@@ -42,7 +42,7 @@ func TestRequestBytesAndHeadersPerPushType(t *testing.T) {
 		wantBody     string
 		wantPathTail string
 	}{
-		{"alert normal", alertPush(), "alert", testBundle, "5", "1795470600", alertDefault, testToken},
+		{"alert normal", alertPush(), "alert", testBundle, "10", "1795470600", alertDefault, testToken},
 		{"alert time sensitive", withUrgency(alertPush(), core.UrgencyTimeSensitive), "alert", testBundle, "10", "1795470600", alertTS, testToken},
 		{"alert critical", withUrgency(alertPush(), core.UrgencyCritical), "alert", testBundle, "10", "1795470600", alertCritical, testToken},
 		{"background", backgroundPush(), "background", testBundle, "5", "1795470600", `{"aps":{"content-available":1}}`, testToken},
@@ -102,6 +102,28 @@ func TestRequestBytesAndHeadersPerPushType(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAnAlertIsNeverDeliveredWithThePowerSavingPriority(t *testing.T) {
+	for _, u := range []core.Urgency{core.UrgencyNormal, core.UrgencyTimeSensitive, core.UrgencyCritical} {
+		h := newHarness(t)
+		p := alertPush()
+		p.Urgency = u
+		if res := h.deliver(p); res.Code != core.ResultAccepted {
+			t.Fatalf("%s: %v", u, res)
+		}
+		if got := h.prod.requests()[0].Header.Get("Apns-Priority"); got != "10" {
+			t.Errorf("alert with urgency %s: apns-priority %q, want 10", u, got)
+		}
+	}
+	// A background push is the opposite: never 10.
+	h := newHarness(t)
+	p := backgroundPush()
+	p.Urgency = core.UrgencyCritical
+	h.deliver(p)
+	if got := h.prod.requests()[0].Header.Get("Apns-Priority"); got != "5" {
+		t.Errorf("background: apns-priority %q, want 5", got)
 	}
 }
 
