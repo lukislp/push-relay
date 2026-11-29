@@ -1,0 +1,36 @@
+﻿{
+  "name": "push-relay-edge",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Cloudflare Worker adapter in front of the push relay (stateless, never trusted for authorisation).",
+  "type": "module",
+  "packageManager": "pnpm@10.34.6",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "build:dry": "wrangler deploy --dry-run --outdir dist",
+    "vectors": "node scripts/generate-vectors.mjs",
+    "vectors:check": "node scripts/generate-vectors.mjs --check"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.1",
+    "@cloudflare/workers-types": "5.20261129.1",
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.169.1"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild", "workerd"],
+    "overrides": {
+      "wrangler": "4.169.1"
+    }
+  }
+}
+

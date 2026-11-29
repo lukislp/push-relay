@@ -1,0 +1,104 @@
+name: edge
+
+# Checks for the Cloudflare Worker under edge/: types, lint, tests in the Workers runtime, a
+# deploy dry run that proves it bundles, and a dependency audit. There is no deploy job; the
+# owner deploys by hand (docs/ops/cloudflare-setup.md).
+on:
+  pull_request:
+    paths:
+      - "edge/**"
+      - ".github/workflows/edge.yml"
+  push:
+    branches: [main]
+    paths:
+      - "edge/**"
+      - ".github/workflows/edge.yml"
+  workflow_dispatch:
+
+# One run per pull request or branch tip: a newer push cancels the run it supersedes.
+concurrency:
+  group: edge-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Least-privilege default for GITHUB_TOKEN.
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: edge
+
+env:
+  # Wrangler must not phone home from CI, and a dry run never needs an account.
+  WRANGLER_SEND_METRICS: "false"
+  CI: "true"
+
+jobs:
+  edge-lint:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            nodejs.org:443
+            objects.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            registry.npmjs.org:443
+            release-assets.githubusercontent.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: edge/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: edge/.node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Lint (typescript-eslint strict, type-checked)
+        run: pnpm lint
+      - name: The committed signature vectors are what the generator produces
+        run: pnpm vectors:check
+
+  edge-test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            nodejs.org:443
+            objects.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            registry.npmjs.org:443
+            release-assets.githubusercontent.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: edge/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: edge/.node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Tests in the Workers runtime
+        run: pnpm test
+      - name: Deploy dry run (bundles the Worker, uploads nothing)
+        run: pnpm build:dry
+      # Fails on a known high or critical advisory in any dependency. Lower severities are
+      # reported and left to Dependabot: all dependencies are dev tooling, none ships in the
+      # Worker bundle.
+      - name: Dependency audit (high and above)
+        run: pnpm audit --audit-level high
