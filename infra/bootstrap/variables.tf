@@ -15,6 +15,16 @@ variable "name_prefix" {
   default     = "push-relay"
 }
 
+variable "github_owner" {
+  description = "Login of the GitHub owner of the repository."
+  type        = string
+}
+
+variable "github_repository" {
+  description = "Name of the GitHub repository, without the owner."
+  type        = string
+}
+
 variable "github_repository_id" {
   description = "Numeric GitHub repository id."
   type        = string

@@ -5,6 +5,9 @@
 locals {
   oidc_host = "token.actions.githubusercontent.com"
 
+  # The one subject that may assume the deploy role.
+  deploy_subject = "repo:${var.github_owner}@${var.github_owner_id}/${var.github_repository}@${var.github_repository_id}:environment:${var.github_environment}"
+
   # Official Lambda Web Adapter layer account. The deploy role may only read
   # layer versions of this publisher.
   web_adapter_layer_arn = "arn:aws:lambda:*:753240598075:layer:LambdaAdapterLayerArm64:*"
@@ -24,12 +27,13 @@ resource "aws_iam_openid_connect_provider" "github" {
   tags           = var.tags
 }
 
-# Trust is pinned to claims that cannot be renamed or spoofed from another
-# repository: the repository id, the owner id and the protected environment.
-# STS validates these claim keys for the GitHub provider (see the PR for the
-# source). They are used instead of `sub` because the format of `sub` depends on
-# a per-repository setting (immutable subject claims), while the claims below do
-# not. A pull request from a fork gets no environment claim and cannot match.
+# Trust is pinned to the exact subject of a deploy job and to the audience. AWS
+# refuses a GitHub OIDC trust without a condition on `sub`. The subject is built
+# in GitHub's immutable form, `repo:OWNER@OWNER_ID/REPO@REPO_ID:environment:NAME`,
+# so it carries the numeric owner and repository ids (a renamed or re-created
+# repository cannot match) and the protected environment (a pull request from a
+# fork, or a job outside that environment, cannot match). The repository must
+# have immutable subject claims switched on; see docs/ops/aws-setup.md.
 resource "aws_iam_role" "deploy" {
   name                 = "${var.name_prefix}-deploy"
   description          = "Assumed by GitHub Actions through OIDC to plan and apply the push relay infrastructure."
@@ -39,16 +43,14 @@ resource "aws_iam_role" "deploy" {
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Sid       = "GitHubActionsOidcPinnedToRepositoryOwnerAndEnvironment"
+      Sid       = "GitHubActionsOidcPinnedToOneSubject"
       Effect    = "Allow"
       Action    = "sts:AssumeRoleWithWebIdentity"
       Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
       Condition = {
         StringEquals = {
-          "${local.oidc_host}:aud"                 = "sts.amazonaws.com"
-          "${local.oidc_host}:repository_id"       = var.github_repository_id
-          "${local.oidc_host}:repository_owner_id" = var.github_owner_id
-          "${local.oidc_host}:environment"         = var.github_environment
+          "${local.oidc_host}:aud" = "sts.amazonaws.com"
+          "${local.oidc_host}:sub" = local.deploy_subject
         }
       }
     }]

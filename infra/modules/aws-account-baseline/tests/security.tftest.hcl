@@ -26,6 +26,8 @@ mock_provider "aws" {
 
 variables {
   account_id                  = "123456789012"
+  github_owner                = "example-owner"
+  github_repository           = "example-repo"
   github_repository_id        = "1476774620"
   github_owner_id             = "155678024"
   state_bucket_name           = "example-state-bucket"
@@ -38,12 +40,14 @@ run "deploy_role_trust_is_pinned_to_repository_id_owner_id_and_environment" {
 
   assert {
     condition = (
-      jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:repository_id"] == "1476774620"
-      && jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:repository_owner_id"] == "155678024"
-      && jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:environment"] == "production"
+      jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:example-owner@155678024/example-repo@1476774620:environment:production"
       && jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
     )
-    error_message = "The trust policy must pin repository id, owner id, the protected environment and the audience."
+    error_message = "The trust policy must pin the immutable subject (owner id, repository id, protected environment) and the audience."
+  }
+  assert {
+    condition     = toset(keys(jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition)) == toset(["StringEquals"]) && toset(keys(jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals)) == toset(["token.actions.githubusercontent.com:sub", "token.actions.githubusercontent.com:aud"])
+    error_message = "The trust policy must hold exactly the subject and audience conditions, compared with StringEquals."
   }
   assert {
     condition     = length(jsondecode(aws_iam_role.deploy.assume_role_policy).Statement) == 1 && jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Action == "sts:AssumeRoleWithWebIdentity"

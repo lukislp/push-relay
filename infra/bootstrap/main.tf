@@ -21,6 +21,8 @@ module "baseline" {
 
   account_id                  = var.account_id
   name_prefix                 = var.name_prefix
+  github_owner                = var.github_owner
+  github_repository           = var.github_repository
   github_repository_id        = var.github_repository_id
   github_owner_id             = var.github_owner_id
   github_environment          = var.github_environment
