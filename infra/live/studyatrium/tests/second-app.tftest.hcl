@@ -106,3 +106,15 @@ run "alarm_quota_is_reported_so_it_can_be_budgeted_across_apps" {
     error_message = "Two alarms per region for one function and both kinds."
   }
 }
+run "roles_and_edge_user_are_wired_to_the_baseline_boundaries" {
+  command = plan
+
+  variables {
+    app_id = "otherapp"
+  }
+
+  assert {
+    condition     = output.permissions_boundaries == { execution = "arn:aws:iam::123456789012:policy/push-relay-boundary-exec", edge = "arn:aws:iam::123456789012:policy/push-relay-boundary-edge" }
+    error_message = "The live configuration must pass the boundary ARNs computed from account id and prefix; the instance and edge modules require them and tag every role and user with them."
+  }
+}

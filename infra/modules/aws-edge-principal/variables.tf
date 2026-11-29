@@ -24,7 +24,18 @@ variable "function_arns" {
   }
 }
 
+variable "permissions_boundary_arn" {
+  description = "ARN of the customer-managed boundary policy the user carries (created by the account baseline). The deploy role may only create users with this boundary."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws:iam::[0-9]{12}:policy/.+$", var.permissions_boundary_arn))
+    error_message = "permissions_boundary_arn must be the ARN of a customer-managed IAM policy."
+  }
+}
+
 variable "tags" {
+
   description = "Tags for the user."
   type        = map(string)
   default     = {}

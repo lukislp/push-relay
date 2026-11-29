@@ -4,6 +4,11 @@ locals {
     component = "push-relay"
     managedBy = "opentofu"
   }
+  # Created by the account baseline; computed from the account id and prefix so
+  # no data source is needed. The deploy role can only create roles and users
+  # that carry these.
+  execution_boundary_arn = "arn:aws:iam::${var.account_id}:policy/${var.name_prefix}-boundary-exec"
+  edge_boundary_arn      = "arn:aws:iam::${var.account_id}:policy/${var.name_prefix}-boundary-edge"
 }
 
 module "primary" {
@@ -19,6 +24,7 @@ module "primary" {
   package_path                  = var.package_path
   package_hash                  = var.package_hash
   edge_principal_arn            = module.edge.user_arn
+  permissions_boundary_arn      = local.execution_boundary_arn
   register_reserved_concurrency = var.register_reserved_concurrency
   push_reserved_concurrency     = var.push_reserved_concurrency
   alarms                        = var.alarms
@@ -38,6 +44,7 @@ module "secondary" {
   package_path                  = var.package_path
   package_hash                  = var.package_hash
   edge_principal_arn            = module.edge.user_arn
+  permissions_boundary_arn      = local.execution_boundary_arn
   register_reserved_concurrency = var.register_reserved_concurrency
   push_reserved_concurrency     = var.push_reserved_concurrency
   alarms                        = var.alarms
@@ -50,8 +57,9 @@ module "edge" {
 
   providers = { aws = aws.primary }
 
-  app_id      = var.app_id
-  name_prefix = var.name_prefix
+  app_id                   = var.app_id
+  name_prefix              = var.name_prefix
+  permissions_boundary_arn = local.edge_boundary_arn
   function_arns = concat(
     values(module.primary.function_arns),
     values(module.secondary.function_arns),

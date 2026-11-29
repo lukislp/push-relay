@@ -16,7 +16,39 @@ OpenTofu code for the push relay on AWS. The decisions are in
 Every module has `tests/*.tftest.hcl` that pin the security properties against a
 mocked provider (no credentials): `tofu -chdir=<dir> init -backend=false && tofu -chdir=<dir> test`.
 
+## Key types per function (contract with the relay's `KeySource`)
+
+Parameters live at `/<name_prefix>/<app_id>/<key-type>/<kid>`. Each function's
+role may read, and decrypt through SSM, only the types listed for it, and is
+told them in `RELAY_KEY_TYPES` (names only):
+
+| Key type | `register` | `push` |
+| --- | --- | --- |
+| `challenge` | yes | no |
+| `ticket` | yes | yes |
+| `device-ref` | yes | no |
+| `apns-production` | no | yes |
+| `apns-development` | no | yes |
+
+Change the lists with the `register_key_types` and `push_key_types` variables of
+`aws-lambda-instance`. The `kid` is the last path element; the highest sortable
+`kid` signs, the one below it is still accepted (runbook, section 4).
+
+## Permissions boundaries
+
+The baseline creates two customer-managed boundary policies,
+`<name_prefix>-boundary-exec` (the SSM key reads and the decrypt through SSM,
+never logs) and `<name_prefix>-boundary-edge` (the two invoke actions on
+`<name_prefix>-*` functions). The deploy role may create roles and users only
+with these attached, cannot attach managed policies, cannot change itself, the
+OIDC provider or the boundaries. The `aws-lambda-instance` and
+`aws-edge-principal` modules take the ARN as `permissions_boundary_arn`; the live
+configuration computes it from the account id and the prefix. The inherent limit
+is in the runbook ("What the deploy role can and cannot do"): the boundary caps
+what a deployed function can read, it cannot judge the code that is deployed.
+
 ## Adding a second app
+
 
 `live/studyatrium` is the template: it contains no app name, only variables.
 

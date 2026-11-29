@@ -132,7 +132,40 @@ variable "alarm_action_arns" {
   default     = []
 }
 
+variable "permissions_boundary_arn" {
+  description = "ARN of the customer-managed boundary policy every execution role carries (created by the account baseline). The deploy role may only create roles with this boundary."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws:iam::[0-9]{12}:policy/.+$", var.permissions_boundary_arn))
+    error_message = "permissions_boundary_arn must be the ARN of a customer-managed IAM policy."
+  }
+}
+
+variable "register_key_types" {
+  description = "Key types (path elements under the instance path) the register function may read. Default per ADR 0001 section 4: the stateless challenge, the ticket key and the device reference key."
+  type        = list(string)
+  default     = ["challenge", "ticket", "device-ref"]
+
+  validation {
+    condition     = length(var.register_key_types) > 0 && alltrue([for t in var.register_key_types : can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", t))])
+    error_message = "Key types must be non-empty lowercase words joined by hyphens."
+  }
+}
+
+variable "push_key_types" {
+  description = "Key types the push function may read. Default per ADR 0001 section 4: the ticket key and the provider (APNs) keys. It cannot read the challenge key."
+  type        = list(string)
+  default     = ["ticket", "apns-production", "apns-development"]
+
+  validation {
+    condition     = length(var.push_key_types) > 0 && alltrue([for t in var.push_key_types : can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", t))])
+    error_message = "Key types must be non-empty lowercase words joined by hyphens."
+  }
+}
+
 variable "tags" {
+
   description = "Tags for every taggable resource."
   type        = map(string)
   default     = {}

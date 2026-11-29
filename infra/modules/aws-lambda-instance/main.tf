@@ -9,8 +9,8 @@ locals {
   ssm_path = coalesce(var.ssm_path_prefix, "/${var.name_prefix}/${var.app_id}")
 
   functions = {
-    register = { reserved_concurrency = var.register_reserved_concurrency }
-    push     = { reserved_concurrency = var.push_reserved_concurrency }
+    register = { reserved_concurrency = var.register_reserved_concurrency, key_types = var.register_key_types }
+    push     = { reserved_concurrency = var.push_reserved_concurrency, key_types = var.push_key_types }
   }
 
   # Official Lambda Web Adapter layer, arm64, zip deployment.
@@ -34,7 +34,8 @@ locals {
 resource "aws_iam_role" "exec" {
   for_each = local.functions
 
-  name = "${var.name_prefix}-${var.app_id}-${each.key}-${var.region}"
+  permissions_boundary = var.permissions_boundary_arn
+  name                 = "${var.name_prefix}-${var.app_id}-${each.key}-${var.region}"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -59,13 +60,15 @@ resource "aws_iam_role_policy" "exec" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid    = "ReadOwnKeyPathOnly"
+        Sid    = "ReadOwnKeyTypesOnly"
         Effect = "Allow"
         Action = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
-        Resource = [
-          local.ssm_arn_prefix,
-          "${local.ssm_arn_prefix}/*",
-        ]
+        Resource = flatten([
+          for t in each.value.key_types : [
+            "${local.ssm_arn_prefix}/${t}",
+            "${local.ssm_arn_prefix}/${t}/*",
+          ]
+        ])
       },
       {
         # Decrypt only through Parameter Store and only for parameters of this
@@ -80,7 +83,7 @@ resource "aws_iam_role_policy" "exec" {
             "kms:ViaService" = "ssm.${var.region}.amazonaws.com"
           }
           StringLike = {
-            "kms:EncryptionContext:PARAMETER_ARN" = "${local.ssm_arn_prefix}/*"
+            "kms:EncryptionContext:PARAMETER_ARN" = [for t in each.value.key_types : "${local.ssm_arn_prefix}/${t}/*"]
           }
         }
       },
@@ -117,7 +120,7 @@ resource "aws_lambda_function" "this" {
   environment {
     variables = merge(
       local.environment,
-      { RELAY_FUNCTION = each.key },
+      { RELAY_FUNCTION = each.key, RELAY_KEY_TYPES = join(",", each.value.key_types) },
     )
   }
 

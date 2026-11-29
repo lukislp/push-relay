@@ -9,6 +9,9 @@ locals {
   # layer versions of this publisher.
   web_adapter_layer_arn = "arn:aws:lambda:*:753240598075:layer:LambdaAdapterLayerArm64:*"
 
+  exec_boundary_arn = "arn:aws:iam::${var.account_id}:policy/${var.name_prefix}-boundary-exec"
+  edge_boundary_arn = "arn:aws:iam::${var.account_id}:policy/${var.name_prefix}-boundary-edge"
+
   key_path_arns = [
     "arn:aws:ssm:*:${var.account_id}:parameter${var.key_path_prefix}",
     "arn:aws:ssm:*:${var.account_id}:parameter${var.key_path_prefix}/*",
@@ -52,6 +55,76 @@ resource "aws_iam_role" "deploy" {
   })
 }
 
+# Permissions boundaries (customer-managed policies cost nothing). They cap what
+# any role or user the deploy role creates can ever do, whatever inline policy
+# it writes: the deploy role may only create roles and users that carry them.
+# Their ARNs are computed from the account id and prefix so the live
+# configurations can refer to them without a data source.
+resource "aws_iam_policy" "exec_boundary" {
+  name        = "${var.name_prefix}-boundary-exec"
+  description = "Maximum permissions of a relay function execution role: read key parameters and decrypt them through SSM. Never logs."
+  tags        = var.tags
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ReadKeyParameters"
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
+        Resource = local.key_path_arns
+      },
+      {
+        Sid      = "DecryptViaSsmForKeyParametersOnly"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt"]
+        Resource = "arn:aws:kms:*:${var.account_id}:key/*"
+        Condition = {
+          StringLike = {
+            "kms:ViaService"                      = "ssm.*.amazonaws.com"
+            "kms:EncryptionContext:PARAMETER_ARN" = "arn:aws:ssm:*:${var.account_id}:parameter${var.key_path_prefix}/*"
+          }
+        }
+      },
+      {
+        Sid      = "DenyLogWrites"
+        Effect   = "Deny"
+        Action   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = "*"
+      },
+    ]
+  })
+}
+
+resource "aws_iam_policy" "edge_boundary" {
+  name        = "${var.name_prefix}-boundary-edge"
+  description = "Maximum permissions of an edge user: invoke relay function URLs, nothing else."
+  tags        = var.tags
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "InvokeFunctionUrl"
+        Effect   = "Allow"
+        Action   = ["lambda:InvokeFunctionUrl"]
+        Resource = "arn:aws:lambda:*:${var.account_id}:function:${var.name_prefix}-*"
+        Condition = {
+          StringEquals = { "lambda:FunctionUrlAuthType" = "AWS_IAM" }
+        }
+      },
+      {
+        Sid      = "InvokeFunctionOnlyViaItsUrl"
+        Effect   = "Allow"
+        Action   = ["lambda:InvokeFunction"]
+        Resource = "arn:aws:lambda:*:${var.account_id}:function:${var.name_prefix}-*"
+        Condition = {
+          Bool = { "lambda:InvokedViaFunctionUrl" = "true" }
+        }
+      },
+    ]
+  })
+}
 resource "aws_iam_role_policy" "deploy" {
   name = "manage-push-relay-resources"
   role = aws_iam_role.deploy.id
@@ -94,15 +167,38 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = local.web_adapter_layer_arn
       },
       {
-        Sid    = "ManageOwnRoles"
+        # Read, tag and delete. Changing what a role or user may DO needs the
+        # boundary (next statements). The deploy role itself is denied below.
+        Sid    = "InspectAndRemoveOwnRolesAndUsers"
         Effect = "Allow"
         Action = [
-          "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:UpdateRole",
-          "iam:UpdateAssumeRolePolicy", "iam:TagRole", "iam:UntagRole", "iam:ListRoleTags",
-          "iam:PutRolePolicy", "iam:GetRolePolicy", "iam:DeleteRolePolicy",
-          "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole",
+          "iam:GetRole", "iam:UpdateRole", "iam:DeleteRole", "iam:TagRole", "iam:UntagRole", "iam:ListRoleTags",
+          "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole",
+          "iam:GetUser", "iam:UpdateUser", "iam:DeleteUser", "iam:TagUser", "iam:UntagUser", "iam:ListUserTags",
+          "iam:GetUserPolicy", "iam:ListUserPolicies", "iam:ListAttachedUserPolicies", "iam:ListGroupsForUser",
         ]
+        Resource = [
+          "arn:aws:iam::${var.account_id}:role/${var.name_prefix}-*",
+          "arn:aws:iam::${var.account_id}:user/${var.name_prefix}-*",
+        ]
+      },
+      {
+        Sid      = "CreateOrChangeRolesOnlyWithTheExecutionBoundary"
+        Effect   = "Allow"
+        Action   = ["iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:UpdateAssumeRolePolicy"]
         Resource = "arn:aws:iam::${var.account_id}:role/${var.name_prefix}-*"
+        Condition = {
+          StringEquals = { "iam:PermissionsBoundary" = local.exec_boundary_arn }
+        }
+      },
+      {
+        Sid      = "CreateOrChangeUsersOnlyWithTheEdgeBoundary"
+        Effect   = "Allow"
+        Action   = ["iam:CreateUser", "iam:PutUserPolicy", "iam:DeleteUserPolicy"]
+        Resource = "arn:aws:iam::${var.account_id}:user/${var.name_prefix}-*"
+        Condition = {
+          StringEquals = { "iam:PermissionsBoundary" = local.edge_boundary_arn }
+        }
       },
       {
         Sid      = "PassOwnRolesToLambdaOnly"
@@ -112,19 +208,7 @@ resource "aws_iam_role_policy" "deploy" {
         Condition = {
           StringEquals = { "iam:PassedToService" = "lambda.amazonaws.com" }
         }
-      },
-      {
-        Sid    = "ManageOwnEdgeUsers"
-        Effect = "Allow"
-        Action = [
-          "iam:CreateUser", "iam:DeleteUser", "iam:GetUser", "iam:UpdateUser",
-          "iam:TagUser", "iam:UntagUser", "iam:ListUserTags",
-          "iam:PutUserPolicy", "iam:GetUserPolicy", "iam:DeleteUserPolicy",
-          "iam:ListUserPolicies", "iam:ListAttachedUserPolicies", "iam:ListGroupsForUser",
-        ]
-        Resource = "arn:aws:iam::${var.account_id}:user/${var.name_prefix}-*"
-      },
-      {
+        }, {
         Sid    = "ManageOwnAlarms"
         Effect = "Allow"
         Action = [
@@ -162,7 +246,77 @@ resource "aws_iam_role_policy" "deploy" {
         Action   = ["iam:CreateAccessKey", "iam:UpdateAccessKey"]
         Resource = "*"
       },
-    ]
+      {
+        # The pipeline must not be able to rewrite its own guards.
+        Sid    = "DenyChangingTheDeployRoleItself"
+        Effect = "Deny"
+        Action = [
+          "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole",
+          "iam:DeleteRole", "iam:TagRole", "iam:UntagRole", "iam:AttachRolePolicy", "iam:DetachRolePolicy",
+          "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary",
+        ]
+        Resource = aws_iam_role.deploy.arn
+      },
+      {
+        Sid    = "DenyChangingTheGitHubOidcProvider"
+        Effect = "Deny"
+        Action = [
+          "iam:DeleteOpenIDConnectProvider", "iam:UpdateOpenIDConnectProviderThumbprint",
+          "iam:AddClientIDToOpenIDConnectProvider", "iam:RemoveClientIDFromOpenIDConnectProvider",
+          "iam:TagOpenIDConnectProvider", "iam:UntagOpenIDConnectProvider",
+        ]
+        Resource = aws_iam_openid_connect_provider.github.arn
+      },
+      {
+        Sid    = "DenyChangingTheBoundaryPolicies"
+        Effect = "Deny"
+        Action = [
+          "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion",
+          "iam:SetDefaultPolicyVersion", "iam:TagPolicy", "iam:UntagPolicy",
+        ]
+        Resource = [local.exec_boundary_arn, local.edge_boundary_arn]
+      },
+      {
+        Sid      = "DenyRemovingAnyBoundary"
+        Effect   = "Deny"
+        Action   = ["iam:DeleteRolePermissionsBoundary", "iam:DeleteUserPermissionsBoundary"]
+        Resource = "*"
+      },
+      {
+        Sid      = "DenySwappingARoleBoundary"
+        Effect   = "Deny"
+        Action   = ["iam:PutRolePermissionsBoundary"]
+        Resource = "*"
+        Condition = {
+          StringNotEquals = { "iam:PermissionsBoundary" = local.exec_boundary_arn }
+        }
+      },
+      {
+        Sid      = "DenySwappingAUserBoundary"
+        Effect   = "Deny"
+        Action   = ["iam:PutUserPermissionsBoundary"]
+        Resource = "*"
+        Condition = {
+          StringNotEquals = { "iam:PermissionsBoundary" = local.edge_boundary_arn }
+        }
+      },
+      {
+        # The modules use inline policies only; a managed policy would be a way
+        # around the boundary conditions above.
+        Sid      = "DenyAttachingManagedPolicies"
+        Effect   = "Deny"
+        Action   = ["iam:AttachRolePolicy", "iam:AttachUserPolicy", "iam:AttachGroupPolicy"]
+        Resource = "*"
+      },
+      {
+        Sid      = "DenyFunctionUrlsWithoutIamAuth"
+        Effect   = "Deny"
+        Action   = ["lambda:CreateFunctionUrlConfig", "lambda:UpdateFunctionUrlConfig"]
+        Resource = "*"
+        Condition = {
+          StringNotEquals = { "lambda:FunctionUrlAuthType" = "AWS_IAM" }
+        }
+    }, ]
   })
 }
 

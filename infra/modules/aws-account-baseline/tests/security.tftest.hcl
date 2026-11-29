@@ -12,6 +12,11 @@ mock_provider "aws" {
       arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
     }
   }
+  mock_resource "aws_iam_policy" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:policy/mock"
+    }
+  }
   mock_resource "aws_s3_bucket" {
     defaults = {
       arn = "arn:aws:s3:::example-state-bucket"
@@ -100,12 +105,174 @@ run "deploy_role_resources_are_scoped_to_the_prefix" {
   assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
-      alltrue([for r in flatten([s.Resource]) : r != "*" || contains(["DescribeAlarms", "DenyDecryptViaSsm", "DenyCreatingAccessKeys"], s.Sid)])
+      alltrue([for r in flatten([s.Resource]) : r != "*"])
+      if s.Effect == "Allow" && s.Sid != "DescribeAlarms"
     ])
-    error_message = "Only DescribeAlarms (no resource-level support) and the two Deny statements may use the wildcard resource."
+    error_message = "Only DescribeAlarms (no resource-level support) may use the wildcard resource in an Allow."
   }
 }
 
+run "deploy_role_cannot_modify_itself" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Deny" && s.Resource == aws_iam_role.deploy.arn
+      && alltrue([for a in ["iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:DeleteRole", "iam:TagRole", "iam:AttachRolePolicy", "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary"] : contains(flatten([s.Action]), a)])
+    ])
+    error_message = "The deploy role must be explicitly denied every IAM mutation of its own role."
+  }
+}
+
+run "deploy_role_cannot_modify_the_oidc_provider" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Deny" && s.Resource == aws_iam_openid_connect_provider.github.arn
+      && alltrue([for a in ["iam:DeleteOpenIDConnectProvider", "iam:UpdateOpenIDConnectProviderThumbprint", "iam:AddClientIDToOpenIDConnectProvider", "iam:RemoveClientIDFromOpenIDConnectProvider"] : contains(flatten([s.Action]), a)])
+    ])
+    error_message = "The deploy role must be explicitly denied changes to the GitHub OIDC provider."
+  }
+}
+
+run "deploy_role_cannot_create_or_change_a_role_or_user_without_the_boundary" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      !anytrue([for a in flatten([s.Action]) : contains(["iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:CreateUser", "iam:PutUserPolicy", "iam:DeleteUserPolicy"], a)])
+      || can(s.Condition.StringEquals["iam:PermissionsBoundary"])
+      if s.Effect == "Allow"
+    ])
+    error_message = "Every Allow of iam:CreateRole/CreateUser/PutRolePolicy/PutUserPolicy (and their siblings) must carry an iam:PermissionsBoundary condition."
+  }
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Allow" && contains(flatten([s.Action]), "iam:CreateRole") && try(s.Condition.StringEquals["iam:PermissionsBoundary"] == "arn:aws:iam::123456789012:policy/push-relay-boundary-exec", false)
+      ]) && anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Allow" && contains(flatten([s.Action]), "iam:CreateUser") && try(s.Condition.StringEquals["iam:PermissionsBoundary"] == "arn:aws:iam::123456789012:policy/push-relay-boundary-edge", false)
+    ])
+    error_message = "Roles must be created with the execution boundary and users with the edge boundary, not the other way round."
+  }
+}
+
+run "deploy_role_cannot_attach_managed_policies" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Deny" && alltrue([for a in ["iam:AttachRolePolicy", "iam:AttachUserPolicy", "iam:AttachGroupPolicy"] : contains(flatten([s.Action]), a)])
+    ])
+    error_message = "Attaching managed policies must be denied outright."
+  }
+  assert {
+    condition = !anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Allow" && anytrue([for a in flatten([s.Action]) : startswith(a, "iam:Attach")])
+    ])
+    error_message = "No Allow may name an Attach action."
+  }
+}
+
+run "deploy_role_cannot_remove_or_replace_a_boundary" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Deny" && s.Resource == "*" && alltrue([for a in ["iam:DeleteRolePermissionsBoundary", "iam:DeleteUserPermissionsBoundary"] : contains(flatten([s.Action]), a)])
+    ])
+    error_message = "Removing any boundary must be denied."
+  }
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Deny" && contains(flatten([s.Action]), "iam:PutRolePermissionsBoundary") && try(s.Condition.StringNotEquals["iam:PermissionsBoundary"] == "arn:aws:iam::123456789012:policy/push-relay-boundary-exec", false)
+      ]) && anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Deny" && contains(flatten([s.Action]), "iam:PutUserPermissionsBoundary") && try(s.Condition.StringNotEquals["iam:PermissionsBoundary"] == "arn:aws:iam::123456789012:policy/push-relay-boundary-edge", false)
+    ])
+    error_message = "Replacing a boundary with a different policy must be denied."
+  }
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Deny" && toset(flatten([s.Resource])) == toset(["arn:aws:iam::123456789012:policy/push-relay-boundary-exec", "arn:aws:iam::123456789012:policy/push-relay-boundary-edge"]) && contains(flatten([s.Action]), "iam:CreatePolicyVersion") && contains(flatten([s.Action]), "iam:DeletePolicy")
+    ])
+    error_message = "Changing or deleting the boundary policies themselves must be denied."
+  }
+}
+
+run "deploy_role_cannot_create_function_urls_without_iam_auth" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Deny" && contains(flatten([s.Action]), "lambda:CreateFunctionUrlConfig") && contains(flatten([s.Action]), "lambda:UpdateFunctionUrlConfig") && try(s.Condition.StringNotEquals["lambda:FunctionUrlAuthType"] == "AWS_IAM", false)
+    ])
+    error_message = "A function URL without AWS_IAM auth must be impossible to create or switch to."
+  }
+}
+
+run "execution_boundary_has_no_action_outside_the_documented_maximum" {
+  command = apply
+
+  assert {
+    condition = toset(flatten([
+      for s in jsondecode(aws_iam_policy.exec_boundary.policy).Statement : flatten([s.Action]) if s.Effect == "Allow"
+    ])) == toset(["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath", "kms:Decrypt"])
+    error_message = "The execution boundary may allow only the three SSM reads and kms:Decrypt."
+  }
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_policy.exec_boundary.policy).Statement :
+      s.Effect == "Deny" && toset(flatten([s.Action])) == toset(["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"])
+    ])
+    error_message = "The execution boundary must deny log writes."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_policy.exec_boundary.policy).Statement :
+      alltrue([for r in flatten([s.Resource]) : r != "*"]) if s.Effect == "Allow"
+    ])
+    error_message = "The execution boundary has no wildcard resource in an Allow."
+  }
+}
+
+run "edge_boundary_has_no_action_outside_the_two_invokes" {
+  command = apply
+
+  assert {
+    condition = toset(flatten([
+      for s in jsondecode(aws_iam_policy.edge_boundary.policy).Statement : flatten([s.Action])
+    ])) == toset(["lambda:InvokeFunctionUrl", "lambda:InvokeFunction"])
+    error_message = "The edge boundary may contain exactly the two invoke actions."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_policy.edge_boundary.policy).Statement :
+      s.Resource == "arn:aws:lambda:*:123456789012:function:push-relay-*" && (can(s.Condition.Bool["lambda:InvokedViaFunctionUrl"]) || s.Condition.StringEquals["lambda:FunctionUrlAuthType"] == "AWS_IAM")
+    ])
+    error_message = "Both invoke actions must keep their conditions and be limited to the prefix's functions."
+  }
+}
+
+run "boundary_arns_are_the_ones_the_live_configuration_computes" {
+  command = apply
+
+  assert {
+    condition     = aws_iam_policy.exec_boundary.name == "push-relay-boundary-exec" && aws_iam_policy.edge_boundary.name == "push-relay-boundary-edge"
+    error_message = "The boundary names are a contract with infra/live: arn:aws:iam::<account>:policy/<prefix>-boundary-exec and -edge."
+  }
+}
 run "state_bucket_is_private_versioned_and_encrypted" {
   command = apply
 

@@ -17,3 +17,13 @@ output "budget_name" {
   description = "Name of the monthly cost budget."
   value       = aws_budgets_budget.monthly.name
 }
+
+output "execution_boundary_arn" {
+  description = "ARN of the permissions boundary every execution role must carry."
+  value       = aws_iam_policy.exec_boundary.arn
+}
+
+output "edge_boundary_arn" {
+  description = "ARN of the permissions boundary every edge user must carry."
+  value       = aws_iam_policy.edge_boundary.arn
+}

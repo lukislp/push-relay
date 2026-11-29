@@ -80,7 +80,9 @@ can exist before the first run, and the first run cannot store its state in a
 bucket that is not there yet. `infra/bootstrap` therefore runs once, from the
 owner's machine, with the owner's admin credentials and **local** state, and
 creates the account baseline: the GitHub OIDC provider, the deploy role, the
-state bucket and the 1 USD budget. Everything else is applied afterwards by the
+two permissions boundary policies (execution roles and edge users), the state
+bucket and the 1 USD budget. The live configurations refer to the boundaries by
+name, so the bootstrap has to run before the first deploy. Everything else is applied afterwards by the
 pipeline.
 
 1. Look up the immutable GitHub ids:
@@ -160,7 +162,27 @@ regions**, as `SecureString` under the AWS-managed key `alias/aws/ssm`
 | APNs key (`.p8`), production | `apns-production` | `/push-relay/studyatrium/apns-production/<apple key id>` |
 | APNs key (`.p8`), development | `apns-development` | `/push-relay/studyatrium/apns-development/<apple key id>` |
 
+### Which function reads which key type
+
+Each function's role can read only the types below, under its own instance
+path, and decrypt only those parameters. This is enforced twice, by the role's
+policy and by the permissions boundary, and each function is told its own list
+in the environment variable `RELAY_KEY_TYPES` (names only). The type names are
+the contract the relay's `KeySource` adapter follows.
+
+| Key type | `register` | `push` |
+| --- | --- | --- |
+| `challenge` | yes | no |
+| `ticket` | yes | yes |
+| `device-ref` | yes | no |
+| `apns-production` | no | yes |
+| `apns-development` | no | yes |
+
+A key type that is not in this table has no reader. To add one, extend
+`register_key_types` or `push_key_types` of the instance module.
+
 The `kid` is the last path element and is also what the relay puts into
+
 tickets and challenges. For keys the owner generates, use a sortable id
 `YYYYMMDD-n`. For the APNs key use the Apple key id. This naming is the
 convention the relay's `KeySource` adapter has to implement; see the PR notes
@@ -318,7 +340,7 @@ reminder.
 
 ## 8. Phase 0 gate
 
-Phase 0 is passed when all three checks below pass. Run them after the first
+Phase 0 is passed when all four checks below pass. Run them after the first
 apply. The function URLs are in `tofu output function_urls`; the examples use
 the push function in the primary region.
 
@@ -383,6 +405,7 @@ Expected: four numbers, equal to the configured values (2 and 5 in the example).
 
 ### (c) The budget alert fires
 
+
 AWS Budgets updates its data **up to three times a day, typically 8 to 12 hours
 apart**, and warns that there can be a delay between a charge and its
 notification
@@ -416,6 +439,62 @@ aws budgets delete-budget --account-id "$ACCOUNT" --budget-name push-relay-alert
 ```
 
 Record the result (passed, or inconclusive and why) next to the phase 0 gate.
+
+### (d) The OIDC trust holds, checked the safe way round
+
+The deploy role's trust policy pins the repository id, the owner id and the
+environment. Verify it with both a positive and a negative control, in this
+order:
+
+1. **Must succeed.** Run the **Deploy infra** workflow from `main`, approve the
+   plan job in the `production` environment, and check that
+   `configure-aws-credentials` assumes the role (the log shows the assumed role
+   ARN, no secret). This is the first `AssumeRoleWithWebIdentity` and proves the
+   trust is usable at all.
+2. **Must be refused.** Show that a run which is not in `production` cannot get
+   the role. Do it on a throw-away branch of the repository, not in a fork:
+   add a temporary workflow with `permissions: id-token: write` and a job that
+   has **no** `environment:` and only runs
+   `aws-actions/configure-aws-credentials` with the deploy role. Run it with
+   `workflow_dispatch`. Expected: the step fails with "Not authorized to
+   perform sts:AssumeRoleWithWebIdentity". Repeat with a second environment
+   (for example `staging`, created without reviewers): also refused. Delete the
+   temporary workflow and environment afterwards.
+
+IAM does not complain about a condition key it does not know: a typo in a claim
+key (for example `repository_owner_idd`) makes the condition never true, so the
+role is **always refused** and never open. That is why step 1 matters: a trust
+that is refused in step 1 has a wrong key or value; a trust that is accepted in
+step 2 would be a real hole, and must be fixed before anything else is done.
+Do not treat "step 2 was refused" as proof on its own, because a typo also
+refuses.
+
+## What the deploy role can and cannot do
+
+The pipeline role is deliberately boxed in, so that a mistake or a stolen
+workflow run cannot quietly remove the guards:
+
+- It cannot change its own role (policy, trust, tags, deletion, boundary) or
+  the GitHub OIDC provider, and cannot change or delete the two boundary
+  policies.
+- It can create roles and users named `PREFIX-*` only if they carry the
+  boundary policy (`iam:PermissionsBoundary` condition on create and on
+  inline-policy changes). The execution boundary allows nothing but the SSM key
+  reads and the decrypt through SSM, and denies log writes; the edge boundary
+  allows nothing but the two invoke actions on `PREFIX-*` functions. It cannot
+  remove or swap a boundary, and cannot attach managed policies at all.
+- It cannot create an access key, read the key parameters, decrypt through SSM,
+  or create or switch a function URL to anything but `AWS_IAM`.
+
+**What this does not stop, and cannot.** Whoever can deploy the relay's code
+can make that code read the keys: the functions are allowed to read them by
+design, and the pipeline decides which code runs there. The boundary limits
+which keys a function could read (its own instance's key types) and nothing
+else; it does not tell good code from bad. The real control is the protected
+`production` environment with a required reviewer who actually reads the plan
+and knows what is being deployed. The explicit Deny on reading key parameters
+protects against accidental exposure (state, plan output, logs), not against a
+malicious approved deploy.
 
 ## Free-tier bookkeeping across apps
 

@@ -1,7 +1,8 @@
 mock_provider "aws" {}
 
 variables {
-  app_id = "example"
+  app_id                   = "example"
+  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/push-relay-boundary-edge"
   function_arns = [
     "arn:aws:lambda:eu-central-1:123456789012:function:push-relay-example-register",
     "arn:aws:lambda:eu-central-1:123456789012:function:push-relay-example-push",
@@ -83,4 +84,13 @@ run "edge_principal_rejects_wildcard_function_arns" {
   }
 
   expect_failures = [var.function_arns]
+}
+
+run "edge_user_carries_the_permissions_boundary" {
+  command = plan
+
+  assert {
+    condition     = aws_iam_user.edge.permissions_boundary == "arn:aws:iam::123456789012:policy/push-relay-boundary-edge"
+    error_message = "The edge user must carry the boundary; the deploy role may only create users that do."
+  }
 }

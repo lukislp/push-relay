@@ -23,3 +23,10 @@ output "alarm_count" {
   description = "Alarms created by this app, to budget the free alarm quota per account."
   value       = module.primary.alarm_count + module.secondary.alarm_count
 }
+output "permissions_boundaries" {
+  description = "Boundary policies the roles and the edge user carry; they must exist (account baseline) before the first apply."
+  value = {
+    execution = local.execution_boundary_arn
+    edge      = local.edge_boundary_arn
+  }
+}

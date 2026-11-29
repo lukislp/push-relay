@@ -6,8 +6,9 @@
 
 #trivy:ignore:AVD-AWS-0143 The Cloudflare Worker has no AWS identity federation, so a per-app IAM user is the decided design (ADR 0001 section 10). It carries one inline policy of two actions on that app's functions; a group would add a shared object per app for no gain.
 resource "aws_iam_user" "edge" {
-  name = "${var.name_prefix}-${var.app_id}-edge"
-  tags = var.tags
+  name                 = "${var.name_prefix}-${var.app_id}-edge"
+  permissions_boundary = var.permissions_boundary_arn
+  tags                 = var.tags
 }
 
 resource "aws_iam_user_policy" "invoke_function_urls" {
