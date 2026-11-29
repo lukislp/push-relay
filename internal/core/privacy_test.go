@@ -283,8 +283,9 @@ func TestTicketsOfTheSameDeviceDifferWhenSealedAgain(t *testing.T) {
 func TestDeviceRefDiffersPerReferenceKeyAndRevealsNoToken(t *testing.T) {
 	a := testRing(t, PurposeDeviceRef, 0x40)
 	b := testRing(t, PurposeDeviceRef, 0x41)
-	refA, _ := DeviceRef(a, testToken)
-	refB, _ := DeviceRef(b, testToken)
+	sid := testRegistration(1).ServerID
+	refA, _ := DeviceRef(a, PlatformIOS, sid, testToken)
+	refB, _ := DeviceRef(b, PlatformIOS, sid, testToken)
 	if refA == refB {
 		t.Error("the same token under two keys must give two references")
 	}
@@ -302,7 +303,7 @@ func TestDeviceRefOfTwoTokensDoNotCollide(t *testing.T) {
 	seen := map[string]string{}
 	for i := 0; i < 200; i++ {
 		tok := DeviceToken(fmt.Sprintf("%064x", i))
-		ref, err := DeviceRef(ring, tok)
+		ref, err := DeviceRef(ring, PlatformIOS, testRegistration(1).ServerID, tok)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -3,7 +3,7 @@
 The wire contract between a push relay, the servers that push through it, and the apps that register
 with it. **Status: draft. Nothing here is frozen.** The open questions are in
 [ADR 0001](../../docs/adr/0001-relay-architecture-and-contract.md), section 12, and in the section
-"Known conflicts" at the end of this file.
+"Properties and open questions" at the end of this file.
 
 This document is normative. The words MUST, MUST NOT and MAY are meant in the sense of RFC 2119. Where
 this text and the Go implementation in `internal/core` disagree, one of them has a bug; the vectors in
@@ -74,7 +74,7 @@ how a rotation overlaps. Rings of different purposes never mix.
 | --- | --- | --- | --- |
 | ticket | AES-256-GCM | sealing tickets | current and previous key are accepted for one ticket lifetime |
 | challenge | HMAC-SHA-256 | authenticating challenges | overlap of ten minutes |
-| device reference | HMAC-SHA-256 | deriving `device_ref` | with the ticket key (note: changes every reference, see "Known conflicts") |
+| device reference | HMAC-SHA-256 | deriving `device_ref` | **not** with the ticket key: only on compromise; every reference then changes at the device's next renewal |
 
 A server has an Ed25519 key. Its identity is `server_id = b64(SHA-256(public key))`. The public key is 32
 bytes, the raw RFC 8032 encoding. The server's private key never leaves the server. Rotating it is a new
@@ -186,9 +186,16 @@ payload as well.
 An expired ticket is authentic, so the relay still has its content: it is returned together with the
 *expired* status so the renewal rule of section 4.3 can be applied.
 
-**Device reference.** `device_ref = b64(HMAC-SHA-256(K_ref, token))`, with the current key of the device
-reference ring and the token as its lower-case hex text. It lets a server say "this device" without holding
-the token. It is stable for one token and one key.
+**Device reference.** `device_ref = b64(HMAC-SHA-256(K_ref, server_id || 0x00 || token))`, with the current key
+of the device reference ring, the `server_id` the ticket is bound to, and the token in its canonical text. It lets
+a server say "this device" without holding the token. Because the server id is an input, two servers of one app
+get unrelated references for one device and cannot tell that they hold the same one. It is stable for one server,
+one token and one key.
+
+The reference key is **not** rotated with the ticket key; it is rotated only on compromise. The relay returns the
+current reference with every ticket, so after a rotation every reference changes at the device's next renewal.
+**A server MUST treat `device_ref` as a value that can change at any renewal** and MUST key its rows by its own
+session or device identity, using `device_ref` only as a hint that is refreshed whenever a new ticket arrives.
 
 The ticket is encrypted: the push token does not appear in it in any encoding.
 
@@ -197,7 +204,7 @@ Vectors: `vectors/ticket.json`, `vectors/device_ref.json`.
 ## 6. Envelope
 
 `POST /v1/push`. The header `Relay-Signature` carries the signature. The body is a JSON object of at most
-**4096 bytes**:
+**8192 bytes**:
 
 ```json
 {
@@ -239,7 +246,7 @@ does not rely on how a verifier treats them.
 body has to be read to find `pub` before the signature can be checked, and nothing else in it can be trusted
 until the check passes.
 
-- *Step one, structure and key.* The body MUST be at most 4096 bytes, valid UTF-8, one JSON value and free
+- *Step one, structure and key.* The body MUST be at most 8192 bytes, valid UTF-8, one JSON value and free
   of duplicate keys at every depth (section 1, rules 1, 2 and 6). Then the top-level member `pub` MUST be
   the `b64` of 32 bytes. Nothing else is read.
 - *Step two, signature.* The `Relay-Signature` header MUST be the `b64` of 64 bytes and MUST verify over the
@@ -255,7 +262,7 @@ that is wrong in two ways reports the earlier failure. The vectors named `order_
 
 | # | Check | Failure answer |
 | --- | --- | --- |
-| 1 | Size at most 4096 bytes | `rejected` / `too_large` |
+| 1 | Size at most 8192 bytes | `rejected` / `too_large` |
 | 2 | Valid UTF-8 and JSON, no duplicate key, `pub` is 32 bytes (6.1, step one) | `rejected` / `malformed`, `duplicate_key`, `bad_public_key` |
 | 3 | Signature (6.1, step two) | `rejected` / `bad_signature` |
 | 4 | The outer envelope: members known and of the right JSON type, `v` is 1 | `rejected` / `unknown_field`, `malformed`, `unsupported_version` |
@@ -308,7 +315,9 @@ an opaque `b64` value of 1 to 32 bytes; it reveals no content category to the pr
   carried: the strings ship in the app.
 
 The Live Activity push authorises by ticket plus the token in the body, not by a ticket per activity
-(ADR 0001, section 1). The consequence is described under "Known conflicts".
+(ADR 0001, section 1). The token in the body is **not** bound to the ticket (an owner decision): any server that
+holds a valid ticket can push to any activity token it can name. The tokens are long and random, so this takes a
+token the server was given; the relay cannot tell whose token it is.
 
 ### 6.4 Field specification
 
@@ -444,7 +453,7 @@ seed, token and nonce in them is TEST ONLY**, derived from a public label, and p
 | `signature.json` | Steps 1 to 3 of 6.2 on small bodies: valid, tampered body, tampered host, wrong key, `S + L`, bad encodings, duplicate `pub`, oversize. |
 | `challenge.json` | Issue (fixed nonce, exact string) and verify (valid, expired, bad MAC, unknown kid, malformed). |
 | `ticket.json` | Seal (fixed nonce, exact string and plaintext) and open (valid, expired, renewable or not, wrong ring, tampered, unknown kid, malformed). |
-| `device_ref.json` | Key, token, expected reference; the same token under two keys. |
+| `device_ref.json` | Key, server id, token, expected reference; the same token under two servers and under two keys. |
 | `registration.json` | Registration bodies with the expected values or reasons, and the attestation hash. |
 | `envelope.json` | Complete requests (host, signature header, body bytes, clock), with the expected neutral push or the expected result. Covers every row of 6.2 and pairs of flaws (`order_*`). |
 | `content.json` | Content encryption: key, nonce, plaintext, exact `e`; cases that must fail to decrypt; an input an encrypter must refuse. |
@@ -466,20 +475,34 @@ names, the base64url strictness, the cross-member rules of the profile, or the c
 or a clock. Those are in this text and in the vectors; an implementation that relies on the schema alone is
 wrong.
 
-## 12. Known conflicts
+## 12. Properties and open questions
 
-These were found while implementing the first version. They are open decisions, not settled by this text.
+**Sizes: two different limits.** The envelope body is limited to 8192 bytes: that is the relay's own limit. The
+4096-byte figure is the **provider's payload limit**, and it applies to the payload a gateway builds, not to the
+envelope: the ticket and the envelope framing never reach the provider. The largest alert (padded content of
+2560 bytes, 3451 characters of `e`, with the largest kid, group and collapse) with a ticket for the longest token
+and key is about 5 KB as an envelope. The gateway MUST enforce the provider limit from the typed push (a later
+change); the core guarantees that every valid push leaves a margin of 512 bytes under 4096 for the gateway's
+wrapper (`ProviderWrapperMargin`), checked by a test that computes the largest alert a valid push can describe.
 
-1. **The content limit does not fit the envelope limit.** The ADR allows an alert plaintext of up to 2560
-   padded bytes (a `e` of up to 3451 characters) and an envelope of at most 4096 bytes. A realistic ticket is
-   about 540 characters and the rest of the envelope about 300, so the largest `e` that fits is a padded
-   plaintext of **2304 bytes** (3870 envelope bytes); 2560 produces 4211. The contract keeps both numbers as
-   the ADR states them; one of them has to change.
-2. **`device_ref` changes when the reference key rotates**, and the ADR rotates it "with the ticket key", so
-   every reference changes at each rotation and a server loses the link to its rows. A server cannot detect
-   that. Either the key never rotates, or the reference carries its `kid` and the ring keeps old keys.
-3. **`device_ref` is the same for every server of an app** (it depends on the token and the key only), so two
-   servers, or a server and a former server, can tell they hold the same device.
-4. **A Live Activity token in the body is not tied to the ticket's device.** Any registered server can push to
-   any Live Activity token it can name. The tokens are long and random, so this is a theoretical risk, but the
-   ticket does not bind them.
+**Properties of this contract that a server and a privacy text must state plainly.**
+
+1. *A ticket of another server or app is `ticket_invalid`*, whichever of the four causes applies (unreadable, bound to
+   another server, issued for another app, environment not in the profile). The relay does not say which. Because
+   the ticket is opened before `server_id` is compared, a server that presents a ticket that is not its own never
+   learns that the ticket was merely expired.
+2. *A bad signature is `rejected` with reason `bad_signature`*, as are a missing or malformed `pub` or header.
+3. *Replays inside the window are not rejected.* A captured envelope is accepted again until its `ts` leaves the
+   +-120 second window, and a captured challenge until it expires. The relay keeps no state. For an alert the
+   derived `collapse` (the envelope `id`) makes the provider replace the first notification instead of showing a
+   second; `background` and `liveactivity` pushes are idempotent.
+4. *`delivery.urgency` is required.* An envelope without it is `malformed`; nothing defaults it to `normal`.
+5. *The Live Activity token is not bound to the ticket* (section 6.3).
+6. *Renewal.* Whether the token or `server_id` of a renewal may differ from the old ticket's is decided by the
+   registration use case, not by this contract's formats. Open until that change; the proposal is: the token may
+   change, `server_id` may change, the attested key MUST be the same and the assertion MUST verify against it.
+7. *Token syntax is a rule of the platform*, not of the relay: today `ios` tokens are hexadecimal (device tokens
+   16 to 100 bytes, Live Activity tokens 16 to 128 bytes). A second platform adds a rule and changes no ticket,
+   registration or envelope format. A platform without a rule has no valid token.
+8. *Ed25519 strictness.* A verifier MUST reject `S >= L` (the vector `malleated_s`). Other differences between
+   libraries are not covered by this contract (section 6.1).

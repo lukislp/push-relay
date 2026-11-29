@@ -207,7 +207,7 @@ func genSignature() any {
 		return strings.Replace(s, `"v":1`, `"v":2`, 1)
 	}
 	otherSig := ed25519.Sign(serverB, signedMessage(testHost, []byte(body)))
-	padded := body + strings.Repeat(" ", 4097-len(body))
+	padded := body + strings.Repeat(" ", 8193-len(body))
 	cases := []sigCase{
 		good("valid", "A correct signature by the key named in pub.", sigCase{Body: body, Signature: b64e(sig), Valid: true, ServerID: serverIDOfA}),
 		good("tampered_body", "The body changed after signing.", sigCase{Body: flip(body), Signature: b64e(sig), Result: bad("bad_signature")}),
@@ -228,7 +228,7 @@ func genSignature() any {
 		good("not_an_object", "The body is a JSON array.", sigCase{Body: "[]", Signature: b64e(sig), Result: bad("malformed")}),
 		good("trailing_data", "A second JSON value after the first.", sigCase{Body: body + " {}", Signature: b64e(sig), Result: bad("malformed")}),
 		good("invalid_utf8", "A string holding the byte 0xFF.", sigCase{BodyB64: b64e(append(append([]byte(`{"pub":"`+b64e(pubA)+`","x":"`), 0xff), []byte(`"}`)...)), Signature: b64e(sig), Result: bad("malformed")}),
-		good("too_large", "4097 bytes, one over the limit; refused before anything is parsed.", sigCase{Body: padded, Signature: b64e(sig), Result: bad("too_large")}),
+		good("too_large", "8193 bytes, one over the limit; refused before anything is parsed.", sigCase{Body: padded, Signature: b64e(sig), Result: bad("too_large")}),
 	}
 	return struct {
 		Warning     string    `json:"warning"`
@@ -437,21 +437,25 @@ func genDeviceRef() any {
 		Name        string `json:"name"`
 		Description string `json:"description"`
 		KeyHex      string `json:"key_hex"`
+		ServerID    string `json:"server_id"`
 		Token       string `json:"token"`
 		DeviceRef   string `json:"device_ref"`
 	}
 	other := hex.EncodeToString(derive("device token 2"))
+	k1, k0 := hex.EncodeToString(refKeys["k1"]), hex.EncodeToString(refKeys["k0"])
 	return struct {
 		Warning     string `json:"warning"`
 		Description string `json:"description"`
 		Cases       []c    `json:"cases"`
 	}{
 		warning,
-		"device_ref = b64(HMAC-SHA-256(key, token)), the token as its lower-case hex text (README, 'Device reference'). The same token under two keys gives two references.",
+		"device_ref = b64(HMAC-SHA-256(key, server_id || 0x00 || token)), the token as its lower-case hex text (README, 'Device reference'). " +
+			"The same token under two servers gives two references, and under two keys gives two references.",
 		[]c{
-			{"k1_token1", "Reference key k1, first token.", hex.EncodeToString(refKeys["k1"]), deviceToken, refDeviceRef(refKeys["k1"], deviceToken)},
-			{"k0_token1", "The same token under key k0: a different reference.", hex.EncodeToString(refKeys["k0"]), deviceToken, refDeviceRef(refKeys["k0"], deviceToken)},
-			{"k1_token2", "Another token under k1.", hex.EncodeToString(refKeys["k1"]), other, refDeviceRef(refKeys["k1"], other)},
+			{"k1_serverA_token1", "Reference key k1, server A, first token.", k1, serverIDOfA, deviceToken, refDeviceRef(refKeys["k1"], serverIDOfA, deviceToken)},
+			{"k1_serverB_token1", "The same token and key for server B: a different reference, so two servers cannot tell they hold one device.", k1, serverIDOfB, deviceToken, refDeviceRef(refKeys["k1"], serverIDOfB, deviceToken)},
+			{"k0_serverA_token1", "The same token and server under key k0: a different reference.", k0, serverIDOfA, deviceToken, refDeviceRef(refKeys["k0"], serverIDOfA, deviceToken)},
+			{"k1_serverA_token2", "Another token under k1 and server A.", k1, serverIDOfA, other, refDeviceRef(refKeys["k1"], serverIDOfA, other)},
 		},
 	}
 }

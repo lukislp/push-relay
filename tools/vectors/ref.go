@@ -47,9 +47,10 @@ func refSealTicket(kid string, key, nonce, payload []byte) string {
 	return "t1." + kid + "." + b64e(sealed)
 }
 
-// refDeviceRef is b64(HMAC-SHA-256(key, token)).
-func refDeviceRef(key []byte, token string) string {
+// refDeviceRef is b64(HMAC-SHA-256(key, server_id || 0x00 || token)).
+func refDeviceRef(key []byte, serverID, token string) string {
 	m := hmac.New(sha256.New, key)
+	m.Write([]byte(serverID + "\x00"))
 	m.Write([]byte(token))
 	return b64e(m.Sum(nil))
 }

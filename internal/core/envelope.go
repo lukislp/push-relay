@@ -13,8 +13,17 @@ import (
 
 // Bounds of the envelope (ADR 0001, section 6).
 const (
-	// MaxEnvelopeBytes is the largest accepted envelope body.
-	MaxEnvelopeBytes = 4096
+	// MaxEnvelopeBytes is the largest accepted envelope body. It is the relay's own limit and says
+	// nothing about the provider's: the ticket and the framing never reach the provider.
+	MaxEnvelopeBytes = 8192
+	// ProviderPayloadLimit is the provider's payload limit that a gateway must respect (4 KiB).
+	// The gateway enforces it from the typed Push; the core guarantees the margin below.
+	ProviderPayloadLimit = 4096
+	// ProviderWrapperMargin is the room, in bytes, that every valid Push leaves under
+	// ProviderPayloadLimit for the gateway's own wrapper around the fields of the Push
+	// (JSON keys, the alert placeholder, the push-type members).
+	// TestLargestAlertLeavesTheWrapperMargin computes the largest alert a valid Push can describe.
+	ProviderWrapperMargin = 512
 	// ClockSkewWindow is how far ts may differ from the relay's clock, either way.
 	ClockSkewWindow = 120 * time.Second
 	// MaxTTL is the longest delivery.ttl.
@@ -33,12 +42,11 @@ const (
 
 	// Content ciphertext: nonce(12) || ciphertext || tag(16), the plaintext padded to
 	// a multiple of 256 bytes and at most 2560 (contract/relay.v1/README.md).
-	contentPadUnit    = 256
-	contentMaxPadded  = 2560
-	contentMinSealed  = gcmNonceLen + contentPadUnit + gcmTagLen
-	contentMaxSealed  = gcmNonceLen + contentMaxPadded + gcmTagLen
-	contentMaxChars   = (contentMaxSealed*4 + 2) / 3
-	maxLiveActivityHx = 256
+	contentPadUnit   = 256
+	contentMaxPadded = 2560
+	contentMinSealed = gcmNonceLen + contentPadUnit + gcmTagLen
+	contentMaxSealed = gcmNonceLen + contentMaxPadded + gcmTagLen
+	contentMaxChars  = (contentMaxSealed*4 + 2) / 3
 )
 
 // EnvelopeRequest is what the transport hands the core for POST /v1/push.
@@ -302,7 +310,7 @@ func (v *Verifier) Verify(req EnvelopeRequest, now time.Time) (Push, error) {
 			err = reject(reasonOf(err))
 		}
 	case TypeLiveActivity:
-		push.LiveActivity, err = v.parseLiveActivityBody(env.body, env.ts)
+		push.LiveActivity, err = v.parseLiveActivityBody(env.body, ticket.Platform, env.ts)
 		if err == nil {
 			push.Token = push.LiveActivity.Token
 		}
@@ -469,7 +477,7 @@ func parseAlertBody(raw json.RawMessage) (*AlertBody, error) {
 	return &AlertBody{KID: kid, E: e, Group: group}, nil
 }
 
-func (v *Verifier) parseLiveActivityBody(raw json.RawMessage, ts int64) (*LiveActivityBody, error) {
+func (v *Verifier) parseLiveActivityBody(raw json.RawMessage, platform Platform, ts int64) (*LiveActivityBody, error) {
 	la := v.profile.LiveActivity()
 	if la == nil { // unreachable: the profile allows the type, so it has the settings
 		return nil, reject(ReasonTypeNotAllowed)
@@ -480,7 +488,7 @@ func (v *Verifier) parseLiveActivityBody(raw json.RawMessage, ts int64) (*LiveAc
 	}
 	var b LiveActivityBody
 	token, present, ok := o.str("token")
-	canon, valid := canonicalHexToken(token, minTokenChars, maxLiveActivityHx)
+	canon, valid := canonicalActivityToken(platform, token)
 	if !present || !ok || !valid {
 		return nil, reject(ReasonBadBody)
 	}

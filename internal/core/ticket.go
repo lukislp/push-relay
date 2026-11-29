@@ -147,7 +147,7 @@ func (t Ticket) validate() error {
 	if _, ok := ParseEnvironment(string(t.Environment)); !ok {
 		return errors.New("core: ticket environment invalid")
 	}
-	if canon, ok := canonicalHexToken(string(t.Token), minTokenChars, maxTokenChars); !ok || canon != string(t.Token) {
+	if canon, ok := canonicalToken(t.Platform, string(t.Token)); !ok || canon != string(t.Token) {
 		return errors.New("core: ticket token invalid")
 	}
 	if len(t.Types) == 0 || len(t.Types) > 3 {
@@ -327,19 +327,27 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-// DeviceRef derives the device reference of a push token: b64(HMAC-SHA-256(K_ref, token)),
-// with the ring's current key and the token's lower-case hex spelling. It lets
-// a server recognise "this device" without holding the token. It is stable for a
-// token and a key, and changes when either does.
-func DeviceRef(ring *KeyRing, token DeviceToken) (string, error) {
+// DeviceRef derives the device reference of a push token for one server:
+// b64(HMAC-SHA-256(K_ref, server_id || 0x00 || token)), with the ring's current key
+// and the token in its canonical spelling for the platform. It lets a server
+// recognise "this device" without holding the token. Because the server id is
+// part of the input, two servers of one app get unrelated references for one
+// device. It is stable for one server, token and key, and changes when any does,
+// so a server must treat it as a value that can change at any renewal.
+func DeviceRef(ring *KeyRing, platform Platform, serverID string, token DeviceToken) (string, error) {
 	if err := ring.expect(PurposeDeviceRef); err != nil {
 		return "", err
 	}
-	if canon, ok := canonicalHexToken(string(token), minTokenChars, maxTokenChars); !ok || canon != string(token) {
+	if !validServerID(serverID) {
+		return "", errors.New("core: device reference needs a valid server id")
+	}
+	if canon, ok := canonicalToken(platform, string(token)); !ok || canon != string(token) {
 		return "", errors.New("core: device reference needs a canonical token")
 	}
 	key, _ := ring.key(ring.CurrentKID())
 	h := hmac.New(sha256.New, key)
+	h.Write([]byte(serverID))
+	h.Write([]byte{0})
 	h.Write([]byte(token))
 	return encodeB64(h.Sum(nil)), nil
 }

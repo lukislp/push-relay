@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.invalid/relay.v1/envelope.schema.json",
   "title": "relay.v1 push envelope",
-  "description": "DRAFT. The shape of the envelope body (README, section 6). It cannot express: at most 4096 bytes, no duplicate keys, exact-case member names, or that state and attributes satisfy the profile's field specification. The README and the vectors decide.",
+  "description": "DRAFT. The shape of the envelope body (README, section 6). It cannot express: at most 8192 bytes, no duplicate keys, exact-case member names, or that state and attributes satisfy the profile's field specification. The README and the vectors decide.",
   "type": "object",
   "required": ["v", "app", "ticket", "type", "ts", "id", "pub", "delivery", "body"],
   "additionalProperties": false,

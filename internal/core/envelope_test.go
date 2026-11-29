@@ -80,7 +80,7 @@ func TestVerifyContentCiphertextBounds(t *testing.T) {
 	f := newEnvFixture(t)
 	sizes := map[int]bool{
 		12 + 256 + 16: true, 12 + 512 + 16: true, 12 + 2304 + 16: true,
-		12 + 255 + 16: false, 12 + 257 + 16: false, 12 + 16: false, 100: false,
+		12 + 255 + 16: false, 12 + 257 + 16: false, 12 + 16: false, 100: false, 12 + 2560 + 16: true, 12 + 2816 + 16: false,
 	}
 	for size, ok := range sizes {
 		m := f.alertMap()
@@ -95,17 +95,17 @@ func TestVerifyContentCiphertextBounds(t *testing.T) {
 	}
 }
 
-func TestVerifySizeLimitIsExactlyFourKiB(t *testing.T) {
+func TestVerifySizeLimitIsExactlyEightKiB(t *testing.T) {
 	f := newEnvFixture(t)
 	body, _ := json.Marshal(f.alertMap())
 	pad := func(n int) []byte { return append(append([]byte(nil), body...), []byte(strings.Repeat(" ", n))...) }
 	atLimit := pad(MaxEnvelopeBytes - len(body))
 	over := pad(MaxEnvelopeBytes - len(body) + 1)
-	if len(atLimit) != 4096 || len(over) != 4097 {
+	if len(atLimit) != 8192 || len(over) != 8193 {
 		t.Fatal("test arithmetic")
 	}
 	if _, err := f.verify(f.requestRaw(atLimit), testNow); err != nil {
-		t.Errorf("4096 bytes: %v", err)
+		t.Errorf("8192 bytes: %v", err)
 	}
 	_, err := f.verify(f.requestRaw(over), testNow)
 	wantFailure(t, err, Rejected(ReasonTooLarge))
@@ -164,5 +164,34 @@ func TestValidHost(t *testing.T) {
 		if validHost(h) != ok {
 			t.Errorf("validHost(%q) = %v, want %v", h, !ok, ok)
 		}
+	}
+}
+
+// TestLargestAlertLeavesTheWrapperMargin computes the largest provider-side alert
+// that a valid Push can describe and checks that it leaves ProviderWrapperMargin
+// under ProviderPayloadLimit. The gateway builds the provider payload from the
+// typed Push (a later change); this test is what makes it safe for it to assume
+// the margin. The 4 KiB figure is the provider's payload limit; the relay's
+// envelope limit (MaxEnvelopeBytes) is separate and larger.
+func TestLargestAlertLeavesTheWrapperMargin(t *testing.T) {
+	// Every variable-length field of an alert Push that ends up in the provider
+	// request: the encrypted content, its key id, the group, and the collapse value.
+	largest := contentMaxChars + maxContentKIDLen + maxOpaqueChars + maxOpaqueChars
+	if largest+ProviderWrapperMargin > ProviderPayloadLimit {
+		t.Errorf("the largest alert is %d bytes; with the %d-byte margin it exceeds the %d-byte provider limit",
+			largest, ProviderWrapperMargin, ProviderPayloadLimit)
+	}
+	// The same bound, taken from a real verified push with the largest values.
+	f := newEnvFixture(t)
+	m := f.alertMap()
+	m["body"] = map[string]any{"kid": repeat("k", maxContentKIDLen), "e": encodeB64(make([]byte, contentMaxSealed)), "group": encodeB64(make([]byte, 32))}
+	m["delivery"].(map[string]any)["collapse"] = encodeB64(make([]byte, 32))
+	push, err := f.verify(f.request(m), testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := len(push.Alert.E) + len(push.Alert.KID) + len(push.Alert.Group) + len(push.Collapse)
+	if got != largest || got+ProviderWrapperMargin > ProviderPayloadLimit {
+		t.Errorf("a verified largest push measures %d bytes, expected %d and a margin of %d under %d", got, largest, ProviderWrapperMargin, ProviderPayloadLimit)
 	}
 }

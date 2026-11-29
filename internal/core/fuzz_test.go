@@ -185,7 +185,7 @@ func FuzzParseRegistration(f *testing.F) {
 					t.Fatalf("accepted a type the profile does not allow: %s", pt)
 				}
 			}
-			if _, ok := canonicalHexToken(a.Token.Reveal(), minTokenChars, maxTokenChars); !ok || a.Token.Reveal() != strings.ToLower(a.Token.Reveal()) {
+			if _, ok := canonicalToken(a.Platform, a.Token.Reveal()); !ok || a.Token.Reveal() != strings.ToLower(a.Token.Reveal()) {
 				t.Fatal("accepted a token that is not canonical hex")
 			}
 		} else if failureOf(err1) == nil {

@@ -291,6 +291,7 @@ func TestVectorsDeviceRef(t *testing.T) {
 		Cases []struct {
 			Name      string `json:"name"`
 			KeyHex    string `json:"key_hex"`
+			ServerID  string `json:"server_id"`
 			Token     string `json:"token"`
 			DeviceRef string `json:"device_ref"`
 		} `json:"cases"`
@@ -302,7 +303,7 @@ func TestVectorsDeviceRef(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := DeviceRef(ring, DeviceToken(c.Token))
+		got, err := DeviceRef(ring, PlatformIOS, c.ServerID, DeviceToken(c.Token))
 		if err != nil || got != c.DeviceRef {
 			t.Errorf("%s: got %q, %v; want %q", c.Name, got, err, c.DeviceRef)
 		}

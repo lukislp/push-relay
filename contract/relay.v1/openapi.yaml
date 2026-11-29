@@ -5,7 +5,7 @@ info:
   summary: DRAFT. Not frozen. Anything here can still change before the contract is frozen.
   description: |
     **Draft.** This document describes the first version of the `relay.v1` contract. It is not frozen:
-    the open questions of ADR 0001 (section 12) and the "Known conflicts" of README.md are undecided.
+    the open questions of ADR 0001 (section 12) and the open questions of README.md section 12 are undecided.
 
     README.md is normative; this file is a machine-readable view of the same endpoints. It cannot state the
     rules a schema has no words for (no duplicate JSON keys, exact-case member names, strict base64url, the
@@ -82,7 +82,7 @@ paths:
       operationId: push
       summary: Hand one signed envelope to the relay.
       description: |
-        The body is at most 4096 bytes. The signature covers `"relay.v1\n" || host || "\n" || exact body
+        The body is at most 8192 bytes (the relay's limit; the provider's 4096-byte payload limit is enforced by the gateway on the payload it builds). The signature covers `"relay.v1\n" || host || "\n" || exact body
         bytes`; the relay checks in the order of README, section 6.2.
       parameters:
         - name: Relay-Signature

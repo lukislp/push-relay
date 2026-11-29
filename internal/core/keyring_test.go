@@ -76,7 +76,7 @@ func TestRingsOfOtherPurposesAreRefused(t *testing.T) {
 	if _, err := OpenTicket(ref, testNow, "t1.k1.AAAA"); !errors.Is(err, ErrWrongPurpose) {
 		t.Errorf("OpenTicket with a reference ring: %v", err)
 	}
-	if _, err := DeviceRef(ticket, testToken); !errors.Is(err, ErrWrongPurpose) {
+	if _, err := DeviceRef(ticket, PlatformIOS, testRegistration(1).ServerID, testToken); !errors.Is(err, ErrWrongPurpose) {
 		t.Errorf("DeviceRef with a ticket ring: %v", err)
 	}
 	if _, err := NewVerifier(exampleProfile(t), challenge); !errors.Is(err, ErrWrongPurpose) {

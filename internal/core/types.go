@@ -248,11 +248,44 @@ func isAppID(s string) bool {
 	return true
 }
 
-// Bounds of a device token in hex characters (16..100 bytes).
-const (
-	minTokenChars = 32
-	maxTokenChars = 200
-)
+// tokenRule is the syntax of the push tokens of one platform. Which characters a
+// token may hold is a fact about the platform, not about the relay: a second
+// platform adds a rule here and changes no ticket, registration or envelope format.
+type tokenRule struct {
+	// device validates and canonicalises a device push token.
+	device func(string) (string, bool)
+	// activity validates and canonicalises a Live Activity push token.
+	activity func(string) (string, bool)
+}
+
+// tokenRules holds the rule of every known platform. A platform without an entry
+// has no valid token, so nothing for it can be registered or pushed.
+var tokenRules = map[Platform]tokenRule{
+	// ios: hexadecimal; a device token has 16 to 100 bytes, an activity token 16 to 128.
+	PlatformIOS: {
+		device:   func(s string) (string, bool) { return canonicalHexToken(s, 32, 200) },
+		activity: func(s string) (string, bool) { return canonicalHexToken(s, 32, 256) },
+	},
+}
+
+// canonicalToken validates a device token by the rule of its platform and returns
+// its canonical spelling. An unknown platform has no rule and no valid token.
+func canonicalToken(p Platform, s string) (string, bool) {
+	r, ok := tokenRules[p]
+	if !ok {
+		return "", false
+	}
+	return r.device(s)
+}
+
+// canonicalActivityToken is canonicalToken for a Live Activity token.
+func canonicalActivityToken(p Platform, s string) (string, bool) {
+	r, ok := tokenRules[p]
+	if !ok {
+		return "", false
+	}
+	return r.activity(s)
+}
 
 // canonicalHexToken validates a hexadecimal token of the given bounds and
 // returns it in lower case, so the same token has one spelling everywhere

@@ -105,7 +105,7 @@ func ParseRegistration(profile *Profile, body []byte) (Registration, error) {
 	if !present || !ok {
 		return Registration{}, reject(ReasonMalformed)
 	}
-	canon, valid := canonicalHexToken(token, minTokenChars, maxTokenChars)
+	canon, valid := canonicalToken(platform, token)
 	if !valid {
 		return Registration{}, reject(ReasonBadToken)
 	}

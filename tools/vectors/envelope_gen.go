@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/ed25519"
+	"encoding/hex"
 	"strings"
 )
 
@@ -177,6 +178,24 @@ func genEnvelope() any {
 	add(newSpec("alert_with_group_and_collapse", "Opaque group and collapse values are passed through.", "alert")).
 		set("body.group", groupValue).set("delivery.collapse", collapseValue).
 		ok(func() map[string]any { p := alertPush(groupValue); p["collapse"] = collapseValue; return p }())
+	maxToken := hex.EncodeToString(append(append(append(derive("max token a"), derive("max token b")...), derive("max token c")...), derive("max token d")...))[:200] // 200 characters
+	maxE, err := refContentEncrypt(contentKey, derive("content nonce maximum")[:12], appID, "alert", "c1",
+		[]byte(compact(map[string]any{"body": strings.Repeat("m", 2560-len(`{"body":""}`))})))
+	if err != nil {
+		panic(err)
+	}
+	add(newSpec("alert_maximum_size", "The largest alert: a padded content of 2560 bytes, a 32-character content kid, a 43-character group and collapse, and a ticket for a 200-character token and a 256-byte attested key. The envelope is over 4096 bytes and still under the 8192 limit: the provider limit applies to the payload a gateway builds, not to the envelope.", "alert")).
+		ticket(func(t *ticketDoc) {
+			t.Token = maxToken
+			t.AttestedKey = b64e(append(append(derive("big key a"), derive("big key b")...), make([]byte, 192)...))
+		}).
+		set("body.kid", strings.Repeat("k", 32)).set("body.e", maxE).set("body.group", b64e(derive("group max"))).set("delivery.collapse", b64e(derive("collapse max"))).
+		ok(func() map[string]any {
+			p := alertPush(b64e(derive("group max")))
+			p["token"], p["collapse"] = maxToken, b64e(derive("collapse max"))
+			p["alert"] = map[string]any{"kid": strings.Repeat("k", 32), "e": maxE, "group": b64e(derive("group max"))}
+			return p
+		}())
 	add(newSpec("alert_time_sensitive", "Another urgency level the profile allows.", "alert")).set("delivery.urgency", "time_sensitive").
 		ok(func() map[string]any { p := alertPush(""); p["urgency"] = "time_sensitive"; return p }())
 	add(newSpec("alert_development_ticket", "A ticket for the development environment, which the profile accepts.", "alert")).
@@ -204,13 +223,13 @@ func genEnvelope() any {
 	add(newSpec("window_edge_future", "ts is exactly 120 seconds ahead of the relay clock: still inside.", "alert")).at(t0 - 120).ok(alertPush(""))
 
 	// ---- size and structure ----
-	over := func() *string { // valid JSON, 4097 bytes
+	over := func() *string { // valid JSON, 8193 bytes
 		s := newSpec("x", "", "alert")
 		b := compact(s.m)
-		b += strings.Repeat(" ", 4097-len(b))
+		b += strings.Repeat(" ", 8193-len(b))
 		return &b
 	}
-	add(newSpec("too_large", "4097 bytes: refused before it is parsed.", "alert")).rawBody(over()).fail(rejected("too_large"))
+	add(newSpec("too_large", "8193 bytes, one over the limit: refused before it is parsed.", "alert")).rawBody(over()).fail(rejected("too_large"))
 	add(newSpec("not_json", "Not JSON.", "alert")).rawText("not json").fail(rejected("malformed"))
 	add(newSpec("not_an_object", "A JSON array.", "alert")).rawText("[]").fail(rejected("malformed"))
 	add(newSpec("invalid_utf8", "A string with the byte 0xFF. Signed, but refused as malformed: parsers disagree about invalid UTF-8.", "alert")).

@@ -203,18 +203,49 @@ func TestTicketPayloadParserIsStrict(t *testing.T) {
 	}
 }
 
-func TestDeviceRefIsStablePerTokenAndKey(t *testing.T) {
+func TestDeviceRefIsStablePerServerTokenAndKeyAndDiffersWhenAnyChanges(t *testing.T) {
 	ring := testRing(t, PurposeDeviceRef, 0x40)
-	a, err := DeviceRef(ring, testToken)
+	otherRing := testRing(t, PurposeDeviceRef, 0x44)
+	sidA, sidB := testRegistration(1).ServerID, testRegistration(2).ServerID
+	a, err := DeviceRef(ring, PlatformIOS, sidA, testToken)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _ := DeviceRef(ring, testToken)
-	other, _ := DeviceRef(ring, DeviceToken(strings.Repeat("ab", 32)))
-	if a != again || a == other || len(a) != 43 {
-		t.Errorf("DeviceRef is not a stable 43-character pseudonym per token: %q %q %q", a, again, other)
+	again, _ := DeviceRef(ring, PlatformIOS, sidA, testToken)
+	otherToken, _ := DeviceRef(ring, PlatformIOS, sidA, DeviceToken(strings.Repeat("ab", 32)))
+	otherServer, _ := DeviceRef(ring, PlatformIOS, sidB, testToken)
+	otherKey, _ := DeviceRef(otherRing, PlatformIOS, sidA, testToken)
+	if a != again || len(a) != 43 {
+		t.Errorf("not stable: %q %q", a, again)
 	}
-	if _, err := DeviceRef(ring, "ABCD"); err == nil {
+	for name, other := range map[string]string{"another token": otherToken, "another server": otherServer, "another key": otherKey} {
+		if other == a {
+			t.Errorf("%s gives the same reference", name)
+		}
+	}
+	if _, err := DeviceRef(ring, PlatformIOS, sidA, "ABCD"); err == nil {
 		t.Error("a non-canonical token must be refused")
+	}
+	if _, err := DeviceRef(ring, PlatformIOS, "short", testToken); err == nil {
+		t.Error("an invalid server id must be refused")
+	}
+	if _, err := DeviceRef(ring, "other-platform", sidA, testToken); err == nil {
+		t.Error("a platform without a token rule must be refused")
+	}
+}
+
+func TestAPlatformWithoutATokenRuleHasNoValidToken(t *testing.T) {
+	if _, ok := canonicalToken("other-platform", testToken); ok {
+		t.Error("an unknown platform must not validate a token")
+	}
+	if _, ok := canonicalActivityToken("other-platform", testToken); ok {
+		t.Error("an unknown platform must not validate an activity token")
+	}
+	if got, ok := canonicalToken(PlatformIOS, strings.ToUpper(testToken)); !ok || got != testToken {
+		t.Error("the ios rule is hexadecimal and canonicalises to lower case")
+	}
+	tk := testTicket(t, 1, func(tk *Ticket) { tk.Platform = "other-platform" })
+	if err := tk.validate(); err == nil {
+		t.Error("a ticket of a platform without a rule must be invalid")
 	}
 }

@@ -101,7 +101,7 @@ The strings ship in the app bundle. A server cannot send alert text in clear.
 | Server key (Ed25519) | Each self-hosted server | Signs envelopes. `server_id = base64url(SHA-256(public key))`. | Rotation is a new identity: every device re-registers at its next app start. |
 | Ticket key (AES-256-GCM) | Relay instance | Encrypts and authenticates tickets. | `kid` in the ticket. Current and previous key are accepted for one ticket lifetime. |
 | Challenge key (HMAC-SHA-256) | Relay instance | Authenticates stateless challenges. | `kid` in the challenge. Overlap of ten minutes. |
-| Device reference key (HMAC-SHA-256) | Relay instance | Derives `device_ref` from a push token. | With the ticket key. |
+| Device reference key (HMAC-SHA-256) | Relay instance | Derives `device_ref` from the `server_id` and the push token. | Only on compromise, not with the ticket key. Every reference then changes at the device's next renewal; servers must not key their rows by it. |
 | APNs key (`.p8`) | Relay instance | Provider token for one bundle id and environment. | New key in the developer portal, both regions updated, old key revoked. |
 | Content key (AES-256-GCM) | Device and its server | End-to-end encryption of alert content. | New key on install, on server switch and on sign-in. |
 | Attested key (P-256) | Device (Secure Enclave) | Proves a genuine app instance. | Once per install. |
@@ -154,7 +154,7 @@ same token and server.
 
 The payload holds `app_id`, platform, environment, push token, allowed types,
 `server_id`, the attested public key, issue time and expiry. Servers and the
-edge cannot read it. `device_ref = b64(HMAC(K_ref, push token))` lets a server
+edge cannot read it. `device_ref = b64(HMAC(K_ref, server_id ‖ 0x00 ‖ push token))` lets a server
 recognise "this device" without the token.
 
 Accepted limit: a ticket cannot be revoked before it expires. A server a user
@@ -195,7 +195,7 @@ The header `Relay-Signature` carries the Ed25519 signature over
 `"relay.v1\n" ‖ host ‖ "\n" ‖ exact body bytes`. Clients sign the bytes they
 send; nobody re-serialises JSON.
 
-The relay checks, in this order: size (4 KB); signature; the ticket (it opens,
+The relay checks, in this order: size (8 KB; the provider's 4 KB payload limit is enforced by the gateway on the payload it builds, not on the envelope); signature; the ticket (it opens,
 `SHA-256(pub)` equals its `server_id`, it is not expired, `app` matches); type
 and urgency against ticket and profile; `ts` within two minutes; the body
 against the type's rules. The ticket is opened first because its `server_id`
