@@ -1,0 +1,25 @@
+# OpenTofu working files. The dependency lock files (.terraform.lock.hcl) ARE
+# committed in the root configurations (live/*, bootstrap).
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfplan
+tfplan
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraform.tfstate.lock.info
+
+# Modules are validated and tested with a throwaway lock file.
+modules/**/.terraform.lock.hcl
+
+# Local-only backend file for moving the bootstrap state into the bucket.
+bootstrap/backend.tf
+
+# Real values live in tfvars files the owner keeps outside the repository.
+*.tfvars
+*.tfvars.json
+!example.tfvars

@@ -1,0 +1,108 @@
+# The live directory is the template for every further app: copying it and
+# changing variables is all a second app needs. The second run proves it by
+# running the unchanged configuration with another app id and checking that
+# every derived name follows, with nothing left over from the first app.
+
+mock_provider "aws" {
+  alias = "primary"
+
+  mock_resource "aws_iam_role" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:role/mock"
+    }
+  }
+  mock_resource "aws_iam_user" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:user/mock"
+    }
+  }
+  mock_resource "aws_lambda_function" {
+    defaults = {
+      arn = "arn:aws:lambda:eu-central-1:123456789012:function:mock"
+    }
+  }
+}
+
+mock_provider "aws" {
+  alias = "secondary"
+
+  mock_resource "aws_iam_role" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:role/mock"
+    }
+  }
+  mock_resource "aws_lambda_function" {
+    defaults = {
+      arn = "arn:aws:lambda:eu-west-1:123456789012:function:mock"
+    }
+  }
+}
+
+variables {
+  account_id                    = "123456789012"
+  profile_path                  = "profiles/app.json"
+  package_path                  = "relay.zip"
+  package_hash                  = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  register_reserved_concurrency = 2
+  push_reserved_concurrency     = 5
+}
+
+run "first_app_gets_functions_in_both_regions_and_one_edge_user" {
+  command = plan
+
+  variables {
+    app_id = "studyatrium"
+  }
+
+  assert {
+    condition     = output.edge_user_name == "push-relay-studyatrium-edge"
+    error_message = "The edge user name must derive from the app id."
+  }
+  assert {
+    condition     = output.ssm_paths == { "eu-central-1" = "/push-relay/studyatrium", "eu-west-1" = "/push-relay/studyatrium" }
+    error_message = "Each region must read keys from the app's own path."
+  }
+  assert {
+    condition     = module.primary.function_names["push"] == "push-relay-studyatrium-push" && module.secondary.function_names["register"] == "push-relay-studyatrium-register"
+    error_message = "Function names must derive from the app id in both regions."
+  }
+}
+
+run "second_app_needs_only_different_variables" {
+  command = plan
+
+  variables {
+    app_id = "otherapp"
+  }
+
+  assert {
+    condition     = output.edge_user_name == "push-relay-otherapp-edge"
+    error_message = "A second app must get its own edge user."
+  }
+  assert {
+    condition     = output.ssm_paths == { "eu-central-1" = "/push-relay/otherapp", "eu-west-1" = "/push-relay/otherapp" }
+    error_message = "A second app must read only its own key path."
+  }
+  assert {
+    condition     = module.primary.function_names["push"] == "push-relay-otherapp-push" && module.secondary.function_names["push"] == "push-relay-otherapp-push"
+    error_message = "A second app must get its own functions."
+  }
+}
+
+run "alarm_quota_is_reported_so_it_can_be_budgeted_across_apps" {
+  command = plan
+
+  variables {
+    app_id = "otherapp"
+    alarms = {
+      functions           = ["push"]
+      throttles           = true
+      invocations_per_day = true
+    }
+  }
+
+  assert {
+    condition     = output.alarm_count == 4
+    error_message = "Two alarms per region for one function and both kinds."
+  }
+}

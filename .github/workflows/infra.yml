@@ -1,0 +1,149 @@
+name: Infra
+
+# Checks for the OpenTofu code under infra/. Nothing here can reach AWS: init
+# runs without a backend and the tests use a mocked provider.
+#
+# The job names are the check names a branch rule would require:
+# infra-lint, infra-test.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - ".github/workflows/infra.yml"
+  pull_request:
+    paths:
+      - "infra/**"
+      - ".github/workflows/infra.yml"
+  workflow_dispatch:
+
+# A newer push to the same PR or branch supersedes the running check.
+concurrency:
+  group: infra-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Least-privilege default for GITHUB_TOKEN.
+permissions:
+  contents: read
+
+env:
+  TOFU_VERSION: "1.13.10"
+  TFLINT_VERSION: "v0.66.0"
+  TRIVY_VERSION: "0.76.2"
+
+jobs:
+  infra-lint:
+    name: infra-lint
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            objects.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            registry.opentofu.org:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+
+      - name: Format
+        run: tofu fmt -check -recursive -diff infra
+
+      - name: Validate every module and root configuration
+        run: |
+          set -euo pipefail
+          for dir in infra/modules/* infra/bootstrap infra/live/*; do
+            [ -d "$dir" ] || continue
+            echo "::group::validate $dir"
+            tofu -chdir="$dir" init -backend=false -input=false
+            tofu -chdir="$dir" validate
+            echo "::endgroup::"
+          done
+
+      - name: No forbidden resource, data source, attachment or app name
+        run: bash infra/scripts/check-forbidden.sh
+
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+      - name: TFLint
+        env:
+          # Lets tflint --init fetch the pinned AWS ruleset without hitting the
+          # anonymous rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tflint --chdir=infra --init
+          tflint --chdir=infra --recursive --config="$GITHUB_WORKSPACE/infra/.tflint.hcl" --format=compact
+
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v${{ env.TRIVY_VERSION }}
+      # Misconfiguration scan. Every finding fails the job. A rule is suppressed
+      # only inline, next to the resource, with the reason (search the code for
+      # "trivy:ignore"). The check bundle embedded in the pinned Trivy version
+      # is used so the scan is reproducible and needs no registry access.
+      - name: Trivy misconfiguration scan
+        run: |
+          trivy config infra \
+            --skip-check-update \
+            --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
+            --exit-code 1 \
+            --tf-exclude-downloaded-modules
+
+  infra-test:
+    name: infra-test
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            objects.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            registry.opentofu.org:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+
+      # The mocked provider needs no credentials; the job has none.
+      - name: tofu test (security properties)
+        run: |
+          set -euo pipefail
+          for dir in infra/modules/* infra/live/*; do
+            [ -d "$dir/tests" ] || continue
+            echo "::group::test $dir"
+            tofu -chdir="$dir" init -backend=false -input=false
+            tofu -chdir="$dir" test
+            echo "::endgroup::"
+          done
+
+      # Adding an app is "copy the directory, change variables". Prove it on
+      # every run: copy the live directory under another name and test the copy
+      # without editing a single file in it.
+      - name: A copied live directory works unchanged
+        run: |
+          set -euo pipefail
+          cp -r infra/live/studyatrium infra/live/copied-for-ci
+          tofu -chdir=infra/live/copied-for-ci init -backend=false -input=false
+          tofu -chdir=infra/live/copied-for-ci validate
+          tofu -chdir=infra/live/copied-for-ci test
