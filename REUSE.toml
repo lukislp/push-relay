@@ -1,0 +1,21 @@
+# Licence and copyright of every file (REUSE Specification 3.3, https://reuse.software), kept in
+# one place instead of a header in every file. `reuse lint` runs in the required check `lint`.
+# When several annotations match a file, the last one wins, so the more specific ones come last.
+version = 1
+
+# Default: the relay service, its tests, its tooling and its documentation.
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 Lukas Körber"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+# The relay.v1 contract with its test vectors, and the client libraries, are meant to be embedded
+# by any server or app, so they carry the permissive licence.
+[[annotations]]
+path = [
+  "contract/**",
+  "clients/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Lukas Körber"
+SPDX-License-Identifier = "Apache-2.0"

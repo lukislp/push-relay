@@ -1,0 +1,49 @@
+# golangci-lint v2 configuration. The depguard rules are architecture guard 1 of
+# docs/architecture.md: the dependency direction of the layers is a CI failure,
+# not a convention.
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - depguard
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - gosec
+    - noctx
+  settings:
+    depguard:
+      rules:
+        # internal/core: the standard library and nothing else. This also keeps the
+        # core from importing ports, adapters, a cloud SDK or a provider SDK.
+        core-stdlib-only:
+          list-mode: strict
+          files:
+            - "**/internal/core/**"
+          allow:
+            - $gostd
+        # internal/ports: the standard library and the core. Never an adapter, a
+        # cloud SDK or a provider SDK.
+        ports-stdlib-and-core:
+          list-mode: strict
+          files:
+            - "**/internal/ports/**"
+          allow:
+            - $gostd
+            - github.com/lukislp/push-relay/internal/core
+  exclusions:
+    rules:
+      # Tests may use a plain http.Get against a local test server.
+      - path: _test\.go
+        linters:
+          - noctx
+
+formatters:
+  enable:
+    - gofmt

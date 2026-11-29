@@ -1,0 +1,21 @@
+# Go build output and test artefacts
+/bin/
+/relay
+/relay.exe
+*.test
+*.out
+coverage.txt
+coverage.html
+
+# Never commit provider keys, certificates or environment files
+*.p8
+*.pem
+*.key
+.env
+.env.*
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
