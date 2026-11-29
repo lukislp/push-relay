@@ -97,6 +97,21 @@ describe("per-server limit", () => {
     }
   });
 
+  it("with a duplicate key in the signed bytes, reads the last one (JSON.parse) and counts only that bucket", async () => {
+    // The worker reads the envelope with JSON.parse, which keeps the LAST of two equal keys. The
+    // relay rejects duplicate keys outright, so this reading only decides which bucket is
+    // counted; it never changes what is delivered.
+    const key = await generateTestKey();
+    const duplicate = `{"v":1,"app":"${APP}","app":"${APP}","type":"alert","pub":"${key.publicKeyText}",` +
+      `"delivery":{"urgency":"normal"},"delivery":{"urgency":"critical"}}`;
+    const r = rig();
+    const response = await r.handle(await pushRequest(key, { body: new TextEncoder().encode(duplicate) }));
+    expect(response.status).toBe(200);
+    expect(r.limiters.server.critical.calls).toHaveLength(1);
+    expect(r.limiters.server.normal.calls).toEqual([]);
+    expect(r.limiters.server.time_sensitive.calls).toEqual([]);
+  });
+
   it("treats a missing delivery.urgency as normal", async () => {
     const key = await generateTestKey();
     const r = rig();

@@ -21,9 +21,6 @@ import type { AppConfig } from "./types.js";
 /** Largest relay answer the worker will buffer. The relay's answers are small typed results. */
 const MAX_UPSTREAM_BODY_BYTES = 64 * 1024;
 
-/** Name of the header that tells the relay which public host the sender signed. */
-export const RELAY_HOST_HEADER = "relay-host";
-
 const NO_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
 function parseRelayResult(result: UpstreamResult): { result: string; handedOff: boolean } | null {
@@ -81,12 +78,10 @@ export function createHandler(config: AppConfig, deps: Deps): (request: Request)
     route: Route,
     path: string,
     request: Request,
-    host: string,
     body: Uint8Array | null,
     retryClass: RetryClass,
   ): Promise<Response> {
     const headers = pickHeaders(request.headers, config.forwardHeaders);
-    headers.set(RELAY_HOST_HEADER, host);
     if (body !== null && !headers.has("content-type")) {
       headers.set("content-type", "application/json");
     }
@@ -232,6 +227,6 @@ export function createHandler(config: AppConfig, deps: Deps): (request: Request)
       }
       retryClass = guarded.retryClass;
     }
-    return forward(route, path, request, host, body, retryClass);
+    return forward(route, path, request, body, retryClass);
   };
 }

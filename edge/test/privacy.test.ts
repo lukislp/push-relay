@@ -13,7 +13,6 @@ import { parseConfig } from "../src/core/config.js";
 const ALLOWED_OUTGOING = new Set([
   "content-type",
   "relay-signature",
-  "relay-host",
   "x-amz-date",
   "x-amz-content-sha256",
   "x-amz-security-token",
@@ -95,11 +94,16 @@ describe("privacy: what reaches the relay", () => {
     expect(new URL(seen[0]?.url ?? "").search).toBe("");
   });
 
-  it("forwards the public host the sender signed, which is not client data", async () => {
+  it("never lets a client-supplied relay-host header reach the relay, even if the configuration listed it", async () => {
     const key = await generateTestKey();
-    const { handle, seen } = outgoingRig();
-    await handle(await pushRequest(key));
-    expect(seen[0]?.headers.get("relay-host")).toBe(HOST);
+    for (const config of [testConfig(), testConfig({ forward_headers: ["content-type", "relay-signature"] })]) {
+      const { handle, seen } = outgoingRig(config);
+      const request = await pushRequest(key);
+      request.headers.set("relay-host", "evil.example.test");
+      await handle(request);
+      expect(seen[0]?.headers.has("relay-host")).toBe(false);
+    }
+    // The configuration itself refuses to list it (config.test.ts).
   });
 
   it("forwards extra headers only when the configuration lists them", async () => {
