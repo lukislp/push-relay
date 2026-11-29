@@ -288,8 +288,8 @@ the secret into the state). The deploy role is explicitly denied
 `iam:CreateAccessKey`, so only the owner can do this.
 
 Create the key and hand it straight to the Worker, without an intermediate
-variable, history entry or log line (the names of the Worker secrets come from
-`edge/`; the two below are placeholders):
+variable, history entry or log line (the two secret names are the ones the Worker reads in
+`edge/src/adapters/env.ts`):
 
 ```sh
 U=push-relay-studyatrium-edge
