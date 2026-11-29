@@ -25,3 +25,5 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+    with:
+      fail-on-severity: high
