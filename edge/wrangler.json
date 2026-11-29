@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "push-relay-edge-example",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "logpush": false,
+  "vars": {
+    "APP_CONFIG": {
+      "app_id": "example-app",
+      "regions": [
+        {
+          "name": "eu-central-1",
+          "register_origin": "https://register-primary.example.invalid",
+          "push_origin": "https://push-primary.example.invalid"
+        },
+        {
+          "name": "eu-west-1",
+          "register_origin": "https://register-secondary.example.invalid",
+          "push_origin": "https://push-secondary.example.invalid"
+        }
+      ],
+      "limit_periods": {
+        "ip": 60,
+        "server": { "normal": 60, "time_sensitive": 60, "critical": 60 }
+      },
+      "deny_list": [],
+      "forward_headers": ["content-type", "relay-signature"],
+      "upstream_timeout_ms": 10000
+    }
+  },
+  "ratelimits": [
+    { "name": "RL_IP", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } },
+    { "name": "RL_SERVER_NORMAL", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } },
+    { "name": "RL_SERVER_TIME_SENSITIVE", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } },
+    { "name": "RL_SERVER_CRITICAL", "namespace_id": "1004", "simple": { "limit": 30, "period": 60 } }
+  ]
+}

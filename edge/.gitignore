@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+*.log
+
+# Per-app deployment copies of wrangler.json hold real origins; keep them out of the repository.
+wrangler.*.json
