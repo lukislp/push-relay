@@ -46,6 +46,21 @@ updates:
       go-modules:
         patterns:
           - "*"
+  - package-ecosystem: npm
+    directory: /edge
+    schedule:
+      interval: daily
+    commit-message:
+      prefix: "fix(deps)"
+    reviewers:
+      - "lukislp"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 3
+    groups:
+      edge-npm:
+        patterns:
+          - "*"
   - package-ecosystem: docker
     directory: /
     schedule:

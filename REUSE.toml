@@ -9,6 +9,17 @@ path = "**"
 SPDX-FileCopyrightText = "2026 Lukas Körber"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
+# The edge worker (a Cloudflare Worker adapter), its workflow and its runbook. Covered by the
+# default above already; listed so the scope stays explicit if the default ever changes.
+[[annotations]]
+path = [
+  "edge/**",
+  ".github/workflows/edge.yml",
+  "docs/ops/cloudflare-setup.md",
+]
+SPDX-FileCopyrightText = "2026 Lukas Körber"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
 # The relay.v1 contract with its test vectors, and the client libraries, are meant to be embedded
 # by any server or app, so they carry the permissive licence.
 [[annotations]]
