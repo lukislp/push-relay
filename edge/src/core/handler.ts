@@ -7,15 +7,15 @@ import {
   type RetryClass,
 } from "./failover.js";
 import { envelopeRetryClass } from "./retry-class.js";
-import { precheckEnvelope } from "./envelope.js";
+import { readRouting, verifySignedEnvelope } from "./envelope.js";
 import { pickHeaders, RESPONSE_HEADER_ALLOWLIST } from "./headers.js";
 import { ipLimitKey, serverLimitKey } from "./limits.js";
 import type { Deps, RateLimiter, UpstreamResult } from "./ports.js";
 import { matchRoute } from "./routes.js";
 import type { Route } from "./routes.js";
-import { rateLimited, rejected, toResponse, unavailable } from "./results.js";
+import { rateLimited, refused, rejected, toResponse, unavailable } from "./results.js";
 import type { Refusal } from "./results.js";
-import { computeServerId, decodePublicKey, verifyEnvelopeSignature } from "./signature.js";
+import { computeServerId } from "./signature.js";
 import type { AppConfig } from "./types.js";
 
 /** Largest relay answer the worker will buffer. The relay's answers are small typed results. */
@@ -145,59 +145,54 @@ export function createHandler(config: AppConfig, deps: Deps): (request: Request)
     host: string,
     raw: Uint8Array,
   ): Promise<{ refusal: Refusal } | { retryClass: RetryClass }> {
-    const pre = precheckEnvelope(raw, config.appId);
-    if (!pre.ok) {
-      return { refusal: rejected(pre.reason) };
-    }
-    const publicKey = decodePublicKey(pre.facts.pub);
-    if (publicKey === null) {
-      return { refusal: rejected("bad_pub") };
-    }
-    // The signature comes first. Nothing below may touch a per-server bucket before it holds.
-    const valid = await verifyEnvelopeSignature({
-      publicKey,
-      signatureHeader: request.headers.get("relay-signature"),
+    // Steps one and two of the relay's verification: size, strict structure, the public key and the
+    // signature, in that order and before anything else is read or any per-server bucket is touched.
+    const signed = await verifySignedEnvelope({
       host,
+      signatureHeader: request.headers.get("relay-signature"),
       body: raw,
     });
-    if (!valid) {
-      return { refusal: rejected("bad_signature") };
+    if (!signed.ok) {
+      return { refusal: rejected(signed.reason) };
     }
-    const serverId = await computeServerId(publicKey);
+    const serverId = await computeServerId(signed.publicKey);
     if (config.denyList.has(serverId)) {
-      return { refusal: rejected("server_denied") };
+      return { refusal: refused("server_denied") };
     }
-    const verdict = await withinLimit(
-      deps.limiters.server[pre.facts.urgency],
-      serverLimitKey(config.appId, serverId),
-    );
+    // Only now, with the signature held, are the members the worker routes by read.
+    const routing = readRouting(signed.members, config.appId);
+    if (!routing.ok) {
+      return { refusal: rejected(routing.reason) };
+    }
+    const { type, urgency } = routing.facts;
+    const verdict = await withinLimit(deps.limiters.server[urgency], serverLimitKey(config.appId, serverId));
     if (verdict === "unavailable") {
       return { refusal: unavailable(false) };
     }
     if (!verdict) {
-      return { refusal: rateLimited(config.limitPeriods.server[pre.facts.urgency]) };
+      return { refusal: rateLimited(config.limitPeriods.server[urgency]) };
     }
-    return { retryClass: envelopeRetryClass(pre.facts.type) };
+    return { retryClass: envelopeRetryClass(type) };
   }
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     if (url.protocol !== "https:") {
-      return toResponse(rejected("https_only"));
+      return toResponse(refused("https_only"));
     }
 
     const match = matchRoute(request.method, url.pathname, config.appId);
     if (match.kind === "not_found") {
-      return toResponse(rejected("not_found"));
+      return toResponse(refused("not_found"));
     }
     if (match.kind === "method_not_allowed") {
-      return toResponse(rejected("method_not_allowed", { allow: match.allow }));
+      return toResponse(refused("method_not_allowed", { allow: match.allow }));
     }
     const { route, path } = match;
 
     // Size first, before the limiter or a single body byte is read.
     if (declaredLengthExceeds(request.headers.get("content-length"), route.maxBodyBytes)) {
-      return toResponse(rejected("body_too_large"));
+      return toResponse(rejected("too_large"));
     }
 
     const ipVerdict = await withinLimit(deps.limiters.ip, ipLimitKey(deps.clientAddress(request)));
@@ -214,7 +209,7 @@ export function createHandler(config: AppConfig, deps: Deps): (request: Request)
 
     const read = await readCapped(request.body, route.maxBodyBytes);
     if (!read.ok) {
-      return toResponse(rejected("body_too_large"));
+      return toResponse(rejected("too_large"));
     }
     const body = route.method === "POST" ? read.bytes : null;
 

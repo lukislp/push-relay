@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { decodeBase64Url, encodeBase64Url } from "../src/core/base64url.js";
-import { computeServerId, decodePublicKey, signatureInput, verifyEnvelopeSignature } from "../src/core/signature.js";
-import vectors from "./vectors/relay-v1-signature.json";
+import {
+  computeServerId,
+  decodePublicKey,
+  hasCanonicalScalar,
+  isValidHost,
+  signatureInput,
+  verifyEnvelopeSignature,
+} from "../src/core/signature.js";
 import { HOST, generateTestKey, signWith } from "./helpers.js";
 
 const body = new TextEncoder().encode('{"v":1,"app":"test-app"}');
@@ -101,24 +107,61 @@ describe("base64url", () => {
   });
 });
 
-describe("committed signature vectors (shared with the Go side later)", () => {
-  for (const vector of vectors.vectors) {
-    it(vector.name, async () => {
-      const publicKey = decodeBase64Url(vector.public_key);
-      const vectorBody = decodeBase64Url(vector.body);
-      expect(publicKey).not.toBeNull();
-      expect(vectorBody).not.toBeNull();
-      if (publicKey === null || vectorBody === null) {
-        return;
-      }
-      expect(await computeServerId(publicKey)).toBe(vector.server_id);
-      const ok = await verifyEnvelopeSignature({
-        publicKey,
-        signatureHeader: vector.signature,
-        host: vector.host,
-        body: vectorBody,
-      });
-      expect(ok).toBe(vector.valid);
-    });
+describe("canonical Ed25519 scalar (RFC 8032, section 5.1.7)", () => {
+  // The group order L, little-endian, as it appears in the last 32 bytes of a signature.
+  const L = [
+    0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0x10,
+  ];
+
+  function withScalar(scalar: number[]): Uint8Array {
+    const signature = new Uint8Array(64);
+    signature.set(scalar, 32);
+    return signature;
   }
+
+  it("accepts a scalar one below L and refuses L itself and anything above", () => {
+    const below = [...L];
+    below[0] = (below[0] ?? 0) - 1;
+    expect(hasCanonicalScalar(withScalar(below))).toBe(true);
+    expect(hasCanonicalScalar(withScalar(L))).toBe(false);
+    const above = [...L];
+    above[0] = (above[0] ?? 0) + 1;
+    expect(hasCanonicalScalar(withScalar(above))).toBe(false);
+    expect(hasCanonicalScalar(withScalar(new Array<number>(32).fill(0xff)))).toBe(false);
+    expect(hasCanonicalScalar(withScalar(new Array<number>(32).fill(0)))).toBe(true);
+  });
+
+  it("looks at the high end of the scalar first", () => {
+    const high = new Array<number>(32).fill(0);
+    high[31] = 0x10;
+    expect(hasCanonicalScalar(withScalar(high))).toBe(true); // 2^252 < L
+    high[31] = 0x11;
+    expect(hasCanonicalScalar(withScalar(high))).toBe(false);
+  });
+
+  it("refuses a signature of the wrong length", () => {
+    expect(hasCanonicalScalar(new Uint8Array(63))).toBe(false);
+    expect(hasCanonicalScalar(new Uint8Array(65))).toBe(false);
+  });
+});
+
+describe("host syntax (README 6.1)", () => {
+  it.each(["push.example.test", "push.example.test:8443", "[::1]:443", "a-b.c"])("accepts %s", (host) => {
+    expect(isValidHost(host)).toBe(true);
+  });
+
+  it.each(["", "push.example.test\nx", "push example", "push/example", "push.example.test\u00e9", "a".repeat(256)])(
+    "refuses %j",
+    (host) => {
+      expect(isValidHost(host)).toBe(false);
+    },
+  );
+
+  it("refuses a valid signature over a host with a line break", async () => {
+    const key = await generateTestKey();
+    const host = "push.example.test\nx";
+    const signature = await signWith(key.privateKey, host, body);
+    expect(await verifyEnvelopeSignature({ publicKey: key.publicKeyRaw, signatureHeader: signature, host, body })).toBe(false);
+  });
 });

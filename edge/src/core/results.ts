@@ -1,50 +1,68 @@
-// The worker's own refusals, written in the result vocabulary of ADR 0001 section 6 so a server
-// sees one contract whether the worker or the relay answered.
+// The worker's own answers. There are two kinds, and they are kept apart on purpose.
 //
-// Assumption (see the PR description): the typed result is a JSON object with a `result` member.
-// `reason` is an extra member for humans; servers must not depend on it.
+// 1. Typed results (contract relay.v1, README section 7, result.schema.json). The worker answers
+//    one when it makes, for the relay, a decision the relay's core would also make: the size of an
+//    envelope, its strict structure, its public key, its signature, and the three members the worker
+//    needs to route it. Like the relay, it answers HTTP 200 with the exact JSON shape and a reason
+//    from the contract's fixed vocabulary, so a server sees one contract whichever side answered.
+//    Two typed results carry a real HTTP status because they describe the edge, not the envelope:
+//    `rate_limited` (429, with Retry-After) and `unavailable` (503). A server must read a status other
+//    than 200 as "no answer" (README 7.2), which is the safe reading for both.
+//
+// 2. Transport refusals: a request that is not a call of the contract at all (plain http, an unknown
+//    path, a wrong method) or that comes from a denied server. They carry a real HTTP status and no
+//    body, because the contract has no result for them.
 
-export type RefusalResult = "rejected" | "rate_limited" | "unavailable";
+/** The `reason` vocabulary of result.schema.json, verbatim. A test compares it with the schema. */
+export const CONTRACT_REASONS = [
+  "too_large",
+  "malformed",
+  "duplicate_key",
+  "unknown_field",
+  "bad_public_key",
+  "bad_signature",
+  "unsupported_version",
+  "app_mismatch",
+  "type_not_allowed",
+  "urgency_not_allowed",
+  "bad_id",
+  "bad_delivery",
+  "bad_body",
+  "bad_state",
+  "event_not_allowed",
+  "bad_platform",
+  "bad_environment",
+  "bad_token",
+  "bad_server_id",
+  "bad_ticket",
+] as const;
+
+export type ContractReason = (typeof CONTRACT_REASONS)[number];
 
 export interface Refusal {
   status: number;
-  body: Record<string, unknown>;
+  /** The JSON body, or null for a transport refusal. */
+  body: Record<string, unknown> | null;
   headers: Record<string, string>;
 }
 
-export type RejectReason =
-  | "https_only"
-  | "not_found"
-  | "method_not_allowed"
-  | "body_too_large"
-  | "not_json"
-  | "wrong_app"
-  | "bad_pub"
-  | "bad_type"
-  | "bad_urgency"
-  | "bad_signature"
-  | "server_denied";
+export type TransportRefusal = "https_only" | "not_found" | "method_not_allowed" | "server_denied";
 
-const REJECT_STATUS: Record<RejectReason, number> = {
+const TRANSPORT_STATUS: Record<TransportRefusal, number> = {
   https_only: 403,
   not_found: 404,
   method_not_allowed: 405,
-  body_too_large: 413,
-  not_json: 400,
-  wrong_app: 400,
-  bad_pub: 400,
-  bad_type: 400,
-  bad_urgency: 400,
-  bad_signature: 401,
   server_denied: 403,
 };
 
-export function rejected(reason: RejectReason, extraHeaders: Record<string, string> = {}): Refusal {
-  return {
-    status: REJECT_STATUS[reason],
-    body: { result: "rejected", reason },
-    headers: extraHeaders,
-  };
+/** A typed `rejected` result, HTTP 200 like the relay's own. */
+export function rejected(reason: ContractReason): Refusal {
+  return { status: 200, body: { result: "rejected", reason }, headers: {} };
+}
+
+/** A refusal with a real HTTP status and no body. */
+export function refused(kind: TransportRefusal, extraHeaders: Record<string, string> = {}): Refusal {
+  return { status: TRANSPORT_STATUS[kind], body: null, headers: extraHeaders };
 }
 
 /** `retryAfterSeconds` is the window of the limiter: the earliest a new window starts. */
@@ -65,6 +83,12 @@ export function unavailable(handedOff: boolean): Refusal {
 }
 
 export function toResponse(refusal: Refusal): Response {
+  if (refusal.body === null) {
+    return new Response(null, {
+      status: refusal.status,
+      headers: { "cache-control": "no-store", ...refusal.headers },
+    });
+  }
   return new Response(JSON.stringify(refusal.body), {
     status: refusal.status,
     headers: {
