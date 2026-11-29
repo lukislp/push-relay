@@ -5,7 +5,8 @@ Nothing here is automated by this repository: the Worker is deployed by hand, an
 workflow exists. The code is in `edge/`; the design is in ADR 0001 sections 6, 8, 9 and 10.
 
 What the Worker is and is not: a public entry in front of the relay. It limits traffic, checks the
-envelope signature so that limits cannot be abused, signs the call to the relay's function URL and
+envelope signature (and the strict structure the signature is read from, section 9) so that limits
+cannot be abused, signs the call to the relay's function URL and
 fails over between the two regions. It is never trusted for authorisation: the relay verifies
 everything again. It stores nothing (no KV, Durable Object, D1, R2, Analytics Engine, Queue) and
 writes no log.
@@ -111,9 +112,10 @@ location and is deleted straight after. Check the names, not the values:
 
 ## 5. The deny list
 
-A denied server is refused after its signature verified and before any limiter or the relay, with
-`rejected` (HTTP 403). It matters only for a server that signs correctly; garbage is already
-refused.
+A denied server is refused after its signature verified and before any limiter or the relay,
+with HTTP 403 and no body (the contract has no typed result for a denial, so the Worker does not
+invent one; a server reads it as no answer). It matters only for a server that signs correctly;
+garbage is already refused.
 
 1. Take the server's public key from the abusive envelope (`pub`, base64url) and compute its id:
 
@@ -176,7 +178,43 @@ relay is best effort, but a silent stop is worse than a noisy one.
 When the count approaches the limit, look at the WAF rule's blocks first: a flood is the likely
 cause. The Paid plan lifts the daily limit; ADR 0001 section 1 reviews the plan at the cut-over.
 
-## 9. A second app
+## 9. What the Worker reads and answers itself
+
+The Worker follows the wire contract `contract/relay.v1/` (README sections 1, 6 and 7, and the shared
+vectors in `contract/relay.v1/vectors/`, which its tests read directly). It makes only the decisions
+the relay's core would make the same way, so a server sees one contract whichever side answered.
+
+**Body caps**, checked by declared length and again while streaming, before the limiter is touched:
+
+| Route | Cap | Why |
+| --- | --- | --- |
+| `/v1/push` | 8192 bytes | The relay's own envelope limit. The 4096-byte figure is the provider's payload limit, which applies to the payload a gateway builds, not to the envelope (the largest valid alert is about 5 KB as an envelope). |
+| `/v1/register` | 16384 bytes | The wrapper `{"challenge","request","attestation"\|"assertion"}`: an attestation of up to about 8 KB as base64, the request (at most 4096 bytes) and the challenge (at most 256 characters). To be confirmed against the relay's own cap for that body. |
+| `/v1/challenge` | 1024 bytes | A few small fields. |
+
+A body over its cap is answered `rejected` / `too_large`.
+
+**What it reads of an envelope**, in this order, each step ending the request on failure:
+
+1. The size, then the strict structure: valid UTF-8, exactly one JSON object, no repeated key at any
+   depth (names compared after unescaping, so `"pub"` and `"pu\u0062"` are one key), nesting of at most
+   16 levels. Reasons: `too_large`, `malformed`, `duplicate_key`. The platform's own JSON parser is
+   never used on a signed body, because it keeps the last of two equal keys and the relay refuses both.
+2. `pub`, the base64url of 32 bytes (`bad_public_key`), and the signature over `relay.v1`, the host and
+   the exact body bytes (`bad_signature`). A signature whose scalar is not below the group order is
+   refused as the contract requires.
+3. Only after the signature holds are other members read: `delivery.urgency`, which is **required**
+   (a missing `delivery` or urgency is `malformed`; nothing defaults it to `normal`) and picks the
+   per-server bucket, `type`, which picks the retry class, and `app`, which must be this Worker's app
+   (`app_mismatch`). Everything else, the ticket, the profile and the typed body included, is the relay's.
+
+**Answers.** A refusal that the relay would also give is a typed result with HTTP 200 and the contract's
+JSON, for example `{"result":"rejected","reason":"bad_signature"}`. Two typed results carry a real
+status because they describe the edge: `rate_limited` (429, with `Retry-After`) and `unavailable`
+(503). Requests that are not calls of the contract get a real status and no body: 403 for plain http
+or a denied server, 404 for an unknown path, 405 with `Allow` for a wrong method.
+
+## 10. A second app
 
 The code never changes. For the next app:
 

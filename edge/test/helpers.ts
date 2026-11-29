@@ -129,14 +129,16 @@ export function rig(options: { config?: Record<string, unknown>; script?: Script
 
 export interface Envelope {
   type?: PushType;
-  urgency?: Urgency | undefined;
+  /** The level written into `delivery.urgency`; `"omit"` leaves it out, which the contract refuses. */
+  urgency?: Urgency | "omit";
   app?: string;
   pub?: string;
   extra?: Record<string, unknown>;
 }
 
 export function envelopeBytes(key: TestKey, options: Envelope = {}): Uint8Array {
-  const delivery = options.urgency === undefined ? { ttl: 3600 } : { urgency: options.urgency, ttl: 3600 };
+  const urgency = options.urgency ?? "normal";
+  const delivery = urgency === "omit" ? { ttl: 3600 } : { urgency, ttl: 3600 };
   const value = {
     v: 1,
     app: options.app ?? APP,
@@ -150,6 +152,17 @@ export function envelopeBytes(key: TestKey, options: Envelope = {}): Uint8Array 
     ...options.extra,
   };
   return new TextEncoder().encode(JSON.stringify(value));
+}
+
+/** A signed-looking envelope padded with trailing spaces (insignificant JSON whitespace) to exactly `size` bytes. */
+export function paddedEnvelopeBytes(key: TestKey, size: number, options: Envelope = {}): Uint8Array {
+  const base = envelopeBytes(key, options);
+  if (base.length > size) {
+    throw new Error("the envelope is larger than the requested size");
+  }
+  const bytes = new Uint8Array(size).fill(0x20);
+  bytes.set(base);
+  return bytes;
 }
 
 export async function pushRequest(

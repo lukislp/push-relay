@@ -45,6 +45,22 @@ describe("architecture: the core is pure", () => {
     }
   });
 
+  it("keeps the strict JSON scanner in the pure layer, with no import at all", () => {
+    const scanner = coreFiles.find(([file]) => file.endsWith("/core/strict-json.ts"));
+    expect(scanner, "src/core/strict-json.ts").toBeDefined();
+    expect(importsOf(scanner?.[1] ?? "x")).toEqual([]);
+  });
+
+  it("reads a signed envelope only through the strict scanner, never with JSON.parse", () => {
+    for (const name of ["envelope.ts", "strict-json.ts"]) {
+      const entry = coreFiles.find(([file]) => file.endsWith(`/core/${name}`));
+      expect(entry, name).toBeDefined();
+      expect(entry?.[1], name).not.toMatch(/JSON\.parse/);
+    }
+    const envelope = coreFiles.find(([file]) => file.endsWith("/core/envelope.ts"));
+    expect(envelope?.[1]).toMatch(/parseStrictJson/);
+  });
+
   it("does not depend on the adapters", () => {
     for (const [file, source] of coreFiles) {
       expect(source, file).not.toMatch(/adapters/);

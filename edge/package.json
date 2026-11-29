@@ -12,9 +12,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "build:dry": "wrangler deploy --dry-run --outdir dist",
-    "vectors": "node scripts/generate-vectors.mjs",
-    "vectors:check": "node scripts/generate-vectors.mjs --check"
+    "build:dry": "wrangler deploy --dry-run --outdir dist"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.10.1",
