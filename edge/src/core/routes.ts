@@ -1,6 +1,8 @@
 // The route allowlist. Anything not listed here is answered by the worker itself and never
 // reaches the relay.
 
+import { MAX_ENVELOPE_BYTES } from "./types.js";
+
 /** Which relay function serves a route. Health is answered by both regions' register function. */
 export type Backend = "register" | "push";
 
@@ -15,17 +17,22 @@ export interface Route {
 }
 
 /**
- * Body caps per route.
- * - push: 4 KB, the envelope limit of ADR 0001 section 6.
+ * Body caps per route. A request over its cap is refused before anything else happens, as the
+ * typed result `rejected` / `too_large` the relay itself gives.
+ * - push: 8192 bytes, the relay's own envelope limit (`MaxEnvelopeBytes`). The 4096-byte figure of
+ *   ADR 0001 is the provider's payload limit, which applies to the payload a gateway builds, not
+ *   to the envelope: the largest valid alert is about 5 KB as an envelope.
  * - challenge: 1 KB. The request carries at most a few small fields.
- * - register: 16 KB. An attestation object plus its client data is the largest message and is
- *   typically 5 to 8 KB once base64url encoded; 16 KB leaves headroom without being generous.
+ * - register: 16 KB. The register body is a wrapper `{"challenge","request","attestation"|
+ *   "assertion"}`: an attestation object of up to about 8 KB as base64, the request of at most
+ *   4096 bytes and a challenge of at most 256 characters make about 12.6 KB, so 16 KB leaves
+ *   headroom without being generous. To be confirmed against the relay's own cap for that body.
  * - app info and health: no body.
  */
 export const BODY_CAPS = {
   challenge: 1024,
   register: 16 * 1024,
-  push: 4 * 1024,
+  push: MAX_ENVELOPE_BYTES,
   none: 0,
 } as const;
 

@@ -1,17 +1,20 @@
 name: edge
 
-# Checks for the Cloudflare Worker under edge/: types, lint, tests in the Workers runtime, a
-# deploy dry run that proves it bundles, and a dependency audit. There is no deploy job; the
+# Checks for the Cloudflare Worker under edge/: types, lint, tests in the Workers runtime (which read
+# the shared vectors of contract/relay.v1/vectors/ directly), a deploy dry run that proves it
+# bundles, and a dependency audit. There is no deploy job; the
 # owner deploys by hand (docs/ops/cloudflare-setup.md).
 on:
   pull_request:
     paths:
       - "edge/**"
+      - "contract/relay.v1/**"
       - ".github/workflows/edge.yml"
   push:
     branches: [main]
     paths:
       - "edge/**"
+      - "contract/relay.v1/**"
       - ".github/workflows/edge.yml"
   workflow_dispatch:
 
@@ -64,8 +67,6 @@ jobs:
         run: pnpm typecheck
       - name: Lint (typescript-eslint strict, type-checked)
         run: pnpm lint
-      - name: The committed signature vectors are what the generator produces
-        run: pnpm vectors:check
 
   edge-test:
     runs-on: ubuntu-latest
