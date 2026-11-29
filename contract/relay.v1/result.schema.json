@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/relay.v1/result.schema.json",
+  "title": "relay.v1 result",
+  "description": "DRAFT. The typed answer of the relay (README, section 7). Only the members of the given result occur.",
+  "oneOf": [
+    {
+      "properties": { "result": { "enum": ["accepted", "token_invalid", "ticket_expired", "ticket_invalid"] } },
+      "required": ["result"],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "result": { "const": "rejected" },
+        "reason": {
+          "enum": [
+            "too_large", "malformed", "duplicate_key", "unknown_field", "bad_public_key", "bad_signature",
+            "unsupported_version", "app_mismatch", "type_not_allowed", "urgency_not_allowed", "bad_id",
+            "bad_delivery", "bad_body", "bad_state", "event_not_allowed", "bad_platform", "bad_environment",
+            "bad_token", "bad_server_id", "bad_ticket"
+          ]
+        }
+      },
+      "required": ["result", "reason"],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "result": { "const": "clock_skew" },
+        "relay_time": { "type": "integer", "description": "The relay's clock, Unix seconds." }
+      },
+      "required": ["result", "relay_time"],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "result": { "const": "rate_limited" },
+        "retry_after": { "type": "integer", "minimum": 0, "description": "Seconds." }
+      },
+      "required": ["result", "retry_after"],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "result": { "const": "unavailable" },
+        "handed_off": { "type": "boolean" }
+      },
+      "required": ["result", "handed_off"],
+      "additionalProperties": false
+    }
+  ]
+}

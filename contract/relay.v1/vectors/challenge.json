@@ -1,0 +1,129 @@
+{
+  "warning": "TEST ONLY. Every key, seed, token and nonce in this file is derived from a public label and protects nothing. Produced by tools/vectors; do not edit by hand.",
+  "description": "Challenge issue and verify (README, 'Challenge'). Ring: keys.json rings.challenge. Lifetime 300 seconds. Verify expects one of valid, malformed, unknown_kid, bad_mac, expired, checked in that order.",
+  "ring": "challenge",
+  "issue": [
+    {
+      "name": "issue_k1",
+      "description": "Issue with the current key (k1).",
+      "kid": "k1",
+      "nonce_hex": "473110b34401460ac4a9d5c387198304",
+      "now": 1795467000,
+      "expect_challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc"
+    }
+  ],
+  "verify": [
+    {
+      "name": "valid",
+      "description": "Fresh challenge, one second old.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "now": 1795467001,
+      "expect": "valid"
+    },
+    {
+      "name": "valid_last_second",
+      "description": "Still valid one second before the expiry.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "now": 1795467299,
+      "expect": "valid"
+    },
+    {
+      "name": "expired_at_expiry",
+      "description": "Expired at the expiry second itself.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "now": 1795467300,
+      "expect": "expired"
+    },
+    {
+      "name": "expired_long_ago",
+      "description": "Authentic but long expired.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "now": 1795553700,
+      "expect": "expired"
+    },
+    {
+      "name": "valid_with_previous_key",
+      "description": "Signed with k0, which the ring still holds, so it is accepted.",
+      "challenge": "c1.k0.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.VH-pM6EFpYtg9dHGNnzQpdFkbd3PrFVCbqMFBITb-NI",
+      "now": 1795467001,
+      "expect": "valid"
+    },
+    {
+      "name": "bad_mac_payload_changed",
+      "description": "The expiry was extended after issue; the MAC no longer matches.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKwM.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "now": 1795467001,
+      "expect": "bad_mac"
+    },
+    {
+      "name": "bad_mac_wrong_key",
+      "description": "MAC computed with another key of the ring than the kid says.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.OrYDHSe_h_UVtnRlljpD9nB9vPOJXBeH6gkDCFpufQM",
+      "now": 1795467001,
+      "expect": "bad_mac"
+    },
+    {
+      "name": "unknown_kid",
+      "description": "The kid is not in the ring.",
+      "challenge": "c1.k9.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "now": 1795467001,
+      "expect": "unknown_kid"
+    },
+    {
+      "name": "malformed_empty",
+      "description": "Empty string.",
+      "challenge": "",
+      "now": 1795467000,
+      "expect": "malformed"
+    },
+    {
+      "name": "malformed_prefix",
+      "description": "Wrong version tag.",
+      "challenge": "c2.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "now": 1795467001,
+      "expect": "malformed"
+    },
+    {
+      "name": "malformed_three_parts",
+      "description": "One part missing.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk",
+      "now": 1795467001,
+      "expect": "malformed"
+    },
+    {
+      "name": "malformed_five_parts",
+      "description": "One part too many.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc.x",
+      "now": 1795467001,
+      "expect": "malformed"
+    },
+    {
+      "name": "malformed_payload_short",
+      "description": "Payload of 23 bytes.",
+      "challenge": "c1.k1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "now": 1795467001,
+      "expect": "malformed"
+    },
+    {
+      "name": "malformed_mac_short",
+      "description": "MAC of 31 bytes.",
+      "challenge": "c1.k1.RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "now": 1795467001,
+      "expect": "malformed"
+    },
+    {
+      "name": "malformed_base64",
+      "description": "Characters outside the base64url alphabet.",
+      "challenge": "c1.k1.!!!!.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "now": 1795467001,
+      "expect": "malformed"
+    },
+    {
+      "name": "malformed_kid_empty",
+      "description": "Empty kid.",
+      "challenge": "c1..RzEQs0QBRgrEqdXDhxmDBAAAAABrBKgk.p0noKls58F8Ll0IjilQ73-5dDVI1zYaYw7xmtN7vnqc",
+      "now": 1795467001,
+      "expect": "malformed"
+    }
+  ]
+}

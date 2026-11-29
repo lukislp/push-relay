@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/relay.v1/profile.schema.json",
+  "title": "relay.v1 app profile",
+  "description": "DRAFT. The shape of a profile (README, section 8). The cross-member rules are in the README and are checked by the relay: every allowed urgency has a limit and no other has one; liveactivity is present exactly when the liveactivity type is allowed; attributes is present exactly when push_to_start is true; every free_text field is named in free_text_fields and every name there is a free_text field.",
+  "type": "object",
+  "required": ["app_id", "platforms", "types", "urgency", "limits"],
+  "additionalProperties": false,
+  "properties": {
+    "app_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+    "platforms": {
+      "type": "object",
+      "required": ["ios"],
+      "additionalProperties": false,
+      "properties": {
+        "ios": {
+          "type": "object",
+          "required": ["team_id", "bundle_id", "environments", "attest_environment"],
+          "additionalProperties": false,
+          "properties": {
+            "team_id": { "type": "string", "pattern": "^[A-Z0-9]{10}$" },
+            "bundle_id": { "type": "string", "pattern": "^[A-Za-z0-9.-]{1,155}$" },
+            "environments": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["production", "development"] } },
+            "attest_environment": { "enum": ["production", "development"] }
+          }
+        }
+      }
+    },
+    "types": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["alert", "background", "liveactivity"] } },
+    "urgency": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["normal", "time_sensitive", "critical"] } },
+    "limits": {
+      "type": "object",
+      "propertyNames": { "enum": ["normal", "time_sensitive", "critical"] },
+      "additionalProperties": { "$ref": "#/$defs/limit" }
+    },
+    "liveactivity": {
+      "type": "object",
+      "required": ["state"],
+      "additionalProperties": false,
+      "properties": {
+        "state": { "$ref": "#/$defs/fieldSpec" },
+        "free_text_fields": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "push_to_start": { "type": "boolean" },
+        "attributes": { "$ref": "#/$defs/fieldSpec" },
+        "alert_keys": {
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": { "pattern": "^[A-Za-z0-9._-]{1,64}$" },
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 8, "description": "Number of numeric arguments." }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "limit": {
+      "type": "object",
+      "required": ["requests", "window_seconds"],
+      "additionalProperties": false,
+      "properties": {
+        "requests": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "window_seconds": { "type": "integer", "minimum": 1, "maximum": 86400 }
+      }
+    },
+    "fieldSpec": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": ["name", "kind"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+          "kind": { "enum": ["integer", "number", "boolean", "enum", "free_text"] },
+          "required": { "type": "boolean" },
+          "min": { "type": "number" },
+          "max": { "type": "number" },
+          "values": { "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
+          "max_length": { "type": "integer", "minimum": 1, "maximum": 256 }
+        },
+        "additionalProperties": false,
+        "allOf": [
+          { "if": { "properties": { "kind": { "const": "integer" } } }, "then": { "required": ["min", "max"], "not": { "anyOf": [{ "required": ["values"] }, { "required": ["max_length"] }] } } },
+          { "if": { "properties": { "kind": { "const": "number" } } }, "then": { "not": { "anyOf": [{ "required": ["values"] }, { "required": ["max_length"] }] } } },
+          { "if": { "properties": { "kind": { "const": "boolean" } } }, "then": { "not": { "anyOf": [{ "required": ["min"] }, { "required": ["max"] }, { "required": ["values"] }, { "required": ["max_length"] }] } } },
+          { "if": { "properties": { "kind": { "const": "enum" } } }, "then": { "required": ["values"], "not": { "anyOf": [{ "required": ["min"] }, { "required": ["max"] }, { "required": ["max_length"] }] } } },
+          { "if": { "properties": { "kind": { "const": "free_text" } } }, "then": { "required": ["max_length"], "not": { "anyOf": [{ "required": ["min"] }, { "required": ["max"] }, { "required": ["values"] }] } } }
+        ]
+      }
+    }
+  }
+}

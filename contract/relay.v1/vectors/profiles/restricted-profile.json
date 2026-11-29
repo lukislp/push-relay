@@ -1,0 +1,31 @@
+{
+  "app_id": "example-app",
+  "platforms": {
+    "ios": {
+      "team_id": "ABCDE12345",
+      "bundle_id": "org.example.app",
+      "environments": ["production"],
+      "attest_environment": "production"
+    }
+  },
+  "types": ["alert", "background", "liveactivity"],
+  "urgency": ["normal"],
+  "limits": {
+    "normal": { "requests": 60, "window_seconds": 60 }
+  },
+  "liveactivity": {
+    "state": [
+      { "name": "progress", "kind": "integer", "required": true, "min": 0, "max": 100 },
+      { "name": "phase", "kind": "enum", "required": true, "values": ["idle", "running", "paused", "done"] },
+      { "name": "paused", "kind": "boolean", "required": false },
+      { "name": "speed", "kind": "number", "required": false, "min": 0, "max": 10 },
+      { "name": "label", "kind": "free_text", "required": false, "max_length": 40 }
+    ],
+    "free_text_fields": ["label"],
+    "push_to_start": false,
+    "alert_keys": {
+      "progress.milestone": 1,
+      "task.done": 0
+    }
+  }
+}

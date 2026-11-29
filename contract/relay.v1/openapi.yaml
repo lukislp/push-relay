@@ -1,0 +1,233 @@
+openapi: 3.1.0
+info:
+  title: Push relay, contract relay.v1
+  version: 1.0.0-draft
+  summary: DRAFT. Not frozen. Anything here can still change before the contract is frozen.
+  description: |
+    **Draft.** This document describes the first version of the `relay.v1` contract. It is not frozen:
+    the open questions of ADR 0001 (section 12) and the open questions of README.md section 12 are undecided.
+
+    README.md is normative; this file is a machine-readable view of the same endpoints. It cannot state the
+    rules a schema has no words for (no duplicate JSON keys, exact-case member names, strict base64url, the
+    verification order). Where the two differ, README.md and the test vectors win.
+
+    Conventions: `b64` is base64url without padding. Times are Unix seconds. Once the relay's core has run
+    it answers `200` with a typed result (see `Result`); the answer to an envelope that is wrong is still a
+    `200` with `result` other than `accepted`.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: https://push.example.test
+    description: One relay instance per app (the host is part of what a server signs).
+tags:
+  - name: registration
+  - name: push
+  - name: operations
+paths:
+  /v1/challenge:
+    post:
+      tags: [registration]
+      operationId: createChallenge
+      summary: Get a stateless challenge for a registration.
+      description: |
+        Nothing is stored. The challenge is valid for 300 seconds and is bound to nothing but time, so it is
+        used inside the hash that an attestation or assertion covers (README, section 4.2).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200":
+          description: A fresh challenge.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Challenge"
+        "429":
+          $ref: "#/components/responses/EdgeLimit"
+  /v1/register:
+    post:
+      tags: [registration]
+      operationId: register
+      summary: Register a device, or renew its ticket.
+      description: |
+        The body is at most 4096 bytes. The device's attestation (first registration) or assertion (renewal)
+        covers `SHA-256(challenge || 0x0A || exact body bytes)`. How the challenge and the attestation travel
+        with the request (headers or members) is not decided in this draft; it belongs with the attestation
+        adapter, which is not part of this contract version.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Registration"
+      responses:
+        "200":
+          description: A ticket and a device reference, or a typed refusal.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/RegistrationAccepted"
+                  - $ref: "#/components/schemas/Result"
+        "429":
+          $ref: "#/components/responses/EdgeLimit"
+  /v1/push:
+    post:
+      tags: [push]
+      operationId: push
+      summary: Hand one signed envelope to the relay.
+      description: |
+        The body is at most 8192 bytes (the relay's limit; the provider's 4096-byte payload limit is enforced by the gateway on the payload it builds). The signature covers `"relay.v1\n" || host || "\n" || exact body
+        bytes`; the relay checks in the order of README, section 6.2.
+      parameters:
+        - name: Relay-Signature
+          in: header
+          required: true
+          description: "`b64` of the 64-byte Ed25519 signature."
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{86}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Envelope"
+      responses:
+        "200":
+          description: A typed result. `accepted` means the provider took the push.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Result"
+        "429":
+          $ref: "#/components/responses/EdgeLimit"
+        "5XX":
+          description: |
+            The relay did not run its core (platform error, throttling). The push may or may not have
+            reached the provider: an alert MUST NOT be retried on this answer, a background or Live Activity
+            push MAY be (README, section 7.2).
+  /v1/apps/{app_id}:
+    get:
+      tags: [operations]
+      operationId: getApp
+      summary: Public facts about an app instance.
+      description: |
+        Lets a client check that it talks to the relay of the app it expects. Holds nothing secret: the app id
+        and the contract version. The profile itself is not served.
+      parameters:
+        - name: app_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+      responses:
+        "200":
+          description: The instance serves this app.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppInfo"
+        "404":
+          description: This instance does not serve that app.
+  /healthz:
+    get:
+      tags: [operations]
+      operationId: health
+      summary: Liveness, for monitoring.
+      responses:
+        "200":
+          description: The instance is running.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    const: ok
+                additionalProperties: false
+components:
+  responses:
+    EdgeLimit:
+      description: The edge worker's per-address limit (not a typed result; approximate, about the stated rate).
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+  schemas:
+    B64:
+      type: string
+      description: base64url without padding.
+      pattern: "^[A-Za-z0-9_-]+$"
+    Challenge:
+      type: object
+      required: [challenge]
+      additionalProperties: false
+      properties:
+        challenge:
+          type: string
+          maxLength: 256
+          description: "`c1.<kid>.<b64(nonce || expiry)>.<b64(HMAC)>`"
+          pattern: "^c1\\.[A-Za-z0-9_-]{1,16}\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+    Registration:
+      type: object
+      required: [app, platform, env, token, types, server_id]
+      additionalProperties: false
+      properties:
+        app:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+        platform:
+          enum: [ios]
+        env:
+          enum: [production, development]
+        token:
+          type: string
+          pattern: "^([0-9a-fA-F]{2}){16,100}$"
+        types:
+          type: array
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          items:
+            enum: [alert, background, liveactivity]
+        server_id:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{43}$"
+        ticket:
+          type: string
+          maxLength: 2048
+          description: The previous ticket, on renewal.
+    RegistrationAccepted:
+      type: object
+      required: [result, ticket, device_ref]
+      additionalProperties: false
+      properties:
+        result:
+          const: accepted
+        ticket:
+          type: string
+          pattern: "^t1\\.[A-Za-z0-9_-]{1,16}\\.[A-Za-z0-9_-]+$"
+        device_ref:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{43}$"
+    Envelope:
+      $ref: "envelope.schema.json"
+    Result:
+      $ref: "result.schema.json"
+    AppInfo:
+      type: object
+      required: [app_id, contract]
+      additionalProperties: false
+      properties:
+        app_id:
+          type: string
+        contract:
+          const: relay.v1

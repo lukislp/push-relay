@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/relay.v1/envelope.schema.json",
+  "title": "relay.v1 push envelope",
+  "description": "DRAFT. The shape of the envelope body (README, section 6). It cannot express: at most 8192 bytes, no duplicate keys, exact-case member names, or that state and attributes satisfy the profile's field specification. The README and the vectors decide.",
+  "type": "object",
+  "required": ["v", "app", "ticket", "type", "ts", "id", "pub", "delivery", "body"],
+  "additionalProperties": false,
+  "properties": {
+    "v": { "const": 1 },
+    "app": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+    "ticket": { "type": "string", "maxLength": 2048, "pattern": "^t1\\.[A-Za-z0-9_-]{1,16}\\.[A-Za-z0-9_-]+$" },
+    "type": { "enum": ["alert", "background", "liveactivity"] },
+    "ts": { "type": "integer", "description": "The server's clock, Unix seconds; within 120 s of the relay's." },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22}$", "description": "b64 of 16 random bytes." },
+    "pub": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "b64 of the server's 32-byte Ed25519 public key." },
+    "delivery": {
+      "type": "object",
+      "required": ["urgency", "ttl"],
+      "additionalProperties": false,
+      "properties": {
+        "urgency": { "enum": ["normal", "time_sensitive", "critical"] },
+        "ttl": { "type": "integer", "minimum": 0, "maximum": 604800, "description": "Seconds." },
+        "collapse": { "type": "string", "pattern": "^[A-Za-z0-9_-]{2,43}$", "description": "Opaque b64, 1 to 32 bytes. Absent: the relay uses id." }
+      }
+    },
+    "body": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "alert" } }, "required": ["type"] },
+      "then": { "properties": { "body": { "$ref": "#/$defs/alertBody" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "background" } }, "required": ["type"] },
+      "then": { "properties": { "body": { "type": "object", "maxProperties": 0 } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "liveactivity" } }, "required": ["type"] },
+      "then": { "properties": { "body": { "$ref": "#/$defs/liveActivityBody" } } }
+    }
+  ],
+  "$defs": {
+    "alertBody": {
+      "type": "object",
+      "required": ["kid", "e"],
+      "additionalProperties": false,
+      "properties": {
+        "kid": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" },
+        "e": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$", "maxLength": 3451, "description": "b64(nonce || ciphertext || tag); decoded 284 to 2588 bytes, 12 + n*256 + 16." },
+        "group": { "type": "string", "pattern": "^[A-Za-z0-9_-]{2,43}$" }
+      }
+    },
+    "liveActivityBody": {
+      "type": "object",
+      "required": ["token", "event", "state"],
+      "additionalProperties": false,
+      "properties": {
+        "token": { "type": "string", "pattern": "^([0-9a-fA-F]{2}){16,128}$" },
+        "event": { "enum": ["update", "end", "start"] },
+        "state": { "type": "object", "description": "Satisfies the profile's liveactivity.state field specification." },
+        "attributes": { "type": "object", "description": "Present exactly when event is start; satisfies liveactivity.attributes." },
+        "stale_at": { "type": "integer" },
+        "dismiss_at": { "type": "integer" },
+        "alert": {
+          "type": "object",
+          "required": ["key", "args"],
+          "additionalProperties": false,
+          "properties": {
+            "key": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" },
+            "args": { "type": "array", "maxItems": 8, "items": { "type": "number" } }
+          }
+        }
+      },
+      "if": { "properties": { "event": { "const": "start" } }, "required": ["event"] },
+      "then": { "required": ["attributes"] },
+      "else": { "not": { "required": ["attributes"] } }
+    }
+  }
+}

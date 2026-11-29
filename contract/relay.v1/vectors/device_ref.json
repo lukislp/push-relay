@@ -1,0 +1,38 @@
+{
+  "warning": "TEST ONLY. Every key, seed, token and nonce in this file is derived from a public label and protects nothing. Produced by tools/vectors; do not edit by hand.",
+  "description": "device_ref = b64(HMAC-SHA-256(key, server_id || 0x00 || token)), the token as its lower-case hex text (README, 'Device reference'). The same token under two servers gives two references, and under two keys gives two references.",
+  "cases": [
+    {
+      "name": "k1_serverA_token1",
+      "description": "Reference key k1, server A, first token.",
+      "key_hex": "5d6df0ed86012a10928c95eee118a259e841f29e1e464ae5cbd33e9be0f48fb7",
+      "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+      "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+      "device_ref": "8zCyfiLQ4TLWjZObPjHQpPgJOW1LMylepkyadEDnhxg"
+    },
+    {
+      "name": "k1_serverB_token1",
+      "description": "The same token and key for server B: a different reference, so two servers cannot tell they hold one device.",
+      "key_hex": "5d6df0ed86012a10928c95eee118a259e841f29e1e464ae5cbd33e9be0f48fb7",
+      "server_id": "y4J1wmb7-jxobk1feAYQ1P_jpbv4C65Wqxmc61UiDfk",
+      "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+      "device_ref": "o1Uq8Led7yet4XtnZo13BAtqPL-v7H6MwD-GS6sodCc"
+    },
+    {
+      "name": "k0_serverA_token1",
+      "description": "The same token and server under key k0: a different reference.",
+      "key_hex": "fc1bb4d159046caac288c58fb3d8906cda0e6af2ca2517d9cf9007f5f1ebd9ea",
+      "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+      "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+      "device_ref": "ftJExKB6rFWuXToJl-kkJinGXEYvmjHoKxsYwuevCB8"
+    },
+    {
+      "name": "k1_serverA_token2",
+      "description": "Another token under k1 and server A.",
+      "key_hex": "5d6df0ed86012a10928c95eee118a259e841f29e1e464ae5cbd33e9be0f48fb7",
+      "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+      "token": "b08036dfc6baeedc3ebccc9395c85f8e9a31a75df95cfc478b1a047243c10c13",
+      "device_ref": "b30WElNcV8g8y9--UYn-F2_Y_rW0sSZ22jFBjEg1_FA"
+    }
+  ]
+}

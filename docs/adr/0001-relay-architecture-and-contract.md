@@ -81,9 +81,9 @@ user data.
 | `platforms.ios` | Team id, bundle id, accepted environments (`production`, `development`), accepted App Attest environment. |
 | `types` | Allowed push types: `alert`, `background`, `liveactivity`. |
 | `urgency` | Allowed urgency levels: `normal`, `time_sensitive`, `critical`. |
-| `liveactivity.schema` | JSON Schema of the content state. |
+| `liveactivity.state` | Field specification of the content state: an ordered list of typed fields (`integer` with bounds, `number`, `boolean`, `enum`, `free_text` with a length limit). A field specification replaces JSON Schema because `internal/core` may import only the standard library, which has no schema validator. |
 | `liveactivity.free_text_fields` | Fields that may carry free text. Empty means numbers, booleans and enums only. Each entry is named in the privacy text. |
-| `liveactivity.push_to_start` | Whether a server may start an activity by push, and the schema of its attributes. |
+| `liveactivity.push_to_start` | Whether a server may start an activity by push, and the field specification of its attributes. |
 | `liveactivity.alert_keys` | Localisation keys a Live Activity alert may use. |
 | `limits` | Requests per window per server, per urgency level. |
 
@@ -101,7 +101,7 @@ The strings ship in the app bundle. A server cannot send alert text in clear.
 | Server key (Ed25519) | Each self-hosted server | Signs envelopes. `server_id = base64url(SHA-256(public key))`. | Rotation is a new identity: every device re-registers at its next app start. |
 | Ticket key (AES-256-GCM) | Relay instance | Encrypts and authenticates tickets. | `kid` in the ticket. Current and previous key are accepted for one ticket lifetime. |
 | Challenge key (HMAC-SHA-256) | Relay instance | Authenticates stateless challenges. | `kid` in the challenge. Overlap of ten minutes. |
-| Device reference key (HMAC-SHA-256) | Relay instance | Derives `device_ref` from a push token. | With the ticket key. |
+| Device reference key (HMAC-SHA-256) | Relay instance | Derives `device_ref` from the `server_id` and the push token. | Only on compromise, not with the ticket key. Every reference then changes at the device's next renewal; servers must not key their rows by it. |
 | APNs key (`.p8`) | Relay instance | Provider token for one bundle id and environment. | New key in the developer portal, both regions updated, old key revoked. |
 | Content key (AES-256-GCM) | Device and its server | End-to-end encryption of alert content. | New key on install, on server switch and on sign-in. |
 | Attested key (P-256) | Device (Secure Enclave) | Proves a genuine app instance. | Once per install. |
@@ -122,7 +122,8 @@ All messages are JSON over HTTPS. `b64` means base64url without padding.
    is stored.
 2. First registration on an install: the app creates an App Attest key and
    attests it with
-   `clientDataHash = SHA-256(challenge ‖ canonical(registration body))`.
+   `clientDataHash = SHA-256(challenge ‖ 0x0A ‖ exact request body bytes)`. The
+   bytes are hashed as sent; nothing is re-serialised.
    The body holds `app_id`, platform, environment, push token, wanted types
    and the `server_id` of the app's server.
 3. `POST /v1/register` verifies, in this order: challenge MAC and expiry; the
@@ -135,7 +136,7 @@ All messages are JSON over HTTPS. `b64` means base64url without padding.
    that server's authenticated API.
 
 Renewal uses an assertion, not a new attestation. The app signs
-`challenge ‖ canonical(body)` with the attested key and sends the old ticket.
+`SHA-256(challenge ‖ 0x0A ‖ exact request body bytes)` with the attested key and sends the old ticket.
 The relay verifies the assertion against the public key inside that ticket. A
 ticket expired by up to 60 days may still be renewed; after that the app
 attests again.
@@ -153,7 +154,7 @@ same token and server.
 
 The payload holds `app_id`, platform, environment, push token, allowed types,
 `server_id`, the attested public key, issue time and expiry. Servers and the
-edge cannot read it. `device_ref = b64(HMAC(K_ref, push token))` lets a server
+edge cannot read it. `device_ref = b64(HMAC(K_ref, server_id ‖ 0x00 ‖ push token))` lets a server
 recognise "this device" without the token.
 
 Accepted limit: a ticket cannot be revoked before it expires. A server a user
@@ -194,10 +195,15 @@ The header `Relay-Signature` carries the Ed25519 signature over
 `"relay.v1\n" ‖ host ‖ "\n" ‖ exact body bytes`. Clients sign the bytes they
 send; nobody re-serialises JSON.
 
-The relay checks, in this order: size (4 KB); signature; `SHA-256(pub)`
-against the ticket's `server_id`; ticket key, expiry and `app`; type and
-urgency against ticket and profile; `ts` within two minutes; the body against
-the type's schema. The gateway then builds the provider request. A server
+The relay checks, in this order: size (8 KB; the provider's 4 KB payload limit is enforced by the gateway on the payload it builds, not on the envelope); signature; the ticket (it opens,
+`SHA-256(pub)` equals its `server_id`, it is not expired, `app` matches); type
+and urgency against ticket and profile; `ts` within two minutes; the body
+against the type's rules. The ticket is opened first because its `server_id`
+is inside it. The signature is checked with the `pub` named in the body, so the
+body is read once leniently to find `pub`, and nothing else in it is trusted
+until the signature holds.
+[`contract/relay.v1/README.md`](../../contract/relay.v1/README.md) specifies
+each step. The gateway then builds the provider request. A server
 never sets provider headers or topics.
 
 Collapse and group values are opaque so that they reveal no content category
@@ -226,10 +232,10 @@ Once the core ran, the relay answers `200` with a typed result.
   the keychain with `AfterFirstUnlockThisDeviceOnly`, in an access group shared
   with the notification extension.
 - `e = b64(nonce ‖ ciphertext ‖ tag)`, random 96-bit nonce.
-- Additional authenticated data: `app_id ‖ type ‖ kid`.
+- Additional authenticated data: `app_id ‖ 0x00 ‖ type ‖ 0x00 ‖ kid`.
 - The plaintext is JSON with title, body, optional fields and the envelope
-  `id`, padded to a multiple of 256 bytes. The limit for the padded plaintext
-  is 2,560 bytes.
+  `id`, padded with trailing spaces (insignificant JSON whitespace) to a
+  multiple of 256 bytes. The limit for the padded plaintext is 2,560 bytes.
 - The alert is sent with a neutral localised fallback. The extension replaces
   it after decryption. If it cannot decrypt, the fallback stays.
 - Background pushes carry no content. Live Activity state is not encrypted,
