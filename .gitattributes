@@ -1,6 +1,12 @@
 # Text files are stored and checked out with LF, on every platform.
 * text=auto eol=lf
 
+# Infrastructure code and its scripts must keep LF (the shell script is run on Linux runners).
+*.sh text eol=lf
+*.tf text eol=lf
+*.hcl text eol=lf
+*.tfvars text eol=lf
+
 # Binary files are never normalised.
 *.png binary
 *.jpg binary

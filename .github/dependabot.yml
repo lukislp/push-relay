@@ -46,6 +46,41 @@ updates:
       go-modules:
         patterns:
           - "*"
+  - package-ecosystem: npm
+    directory: /edge
+    schedule:
+      interval: daily
+    commit-message:
+      prefix: "fix(deps)"
+    reviewers:
+      - "lukislp"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 3
+    groups:
+      edge-npm:
+        patterns:
+          - "*"
+  # OpenTofu is read as the terraform ecosystem: provider constraints of the root
+  # configurations and every module, one PR for all of them.
+  - package-ecosystem: terraform
+    directories:
+      - /infra/bootstrap
+      - /infra/live/*
+      - /infra/modules/*
+    schedule:
+      interval: daily
+    commit-message:
+      prefix: "fix(deps)"
+    reviewers:
+      - "lukislp"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 3
+    groups:
+      infra-terraform:
+        patterns:
+          - "*"
   - package-ecosystem: docker
     directory: /
     schedule:
