@@ -1,0 +1,12 @@
+.git
+.github
+docs
+LICENSES
+contract
+clients
+*.md
+*.test
+coverage.*
+.env*
+*.pem
+*.p8
