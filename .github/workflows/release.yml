@@ -1,0 +1,24 @@
+name: Release
+
+# Thin caller of the release workflow of lukislp/lktec-bot (a GitHub App). The triggers stay here
+# because a reusable workflow cannot declare them for the caller. Every push to main is looked at:
+# when the Conventional Commits since the last tag call for a release, the tag and the GitHub
+# release are created as the App. No deploy key, no semantic-release. Needs the App installed on
+# this repository and the two secrets LKTEC_BOT_APP_ID and LKTEC_BOT_PRIVATE_KEY; the policy
+# (mode, first version, rules) lives in .github/lktec-bot.yml on main.
+# See docs/modules/release.md in lukislp/lktec-bot.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read # the reusable workflow reads which commit of itself the run uses
+
+jobs:
+  release:
+    uses: lukislp/lktec-bot/.github/workflows/release.yml@1a1eaa0ceb58e998e25eb1b9002831f00305aa74 # v0.14.0
+    secrets:
+      app-id: ${{ secrets.LKTEC_BOT_APP_ID }}
+      private-key: ${{ secrets.LKTEC_BOT_PRIVATE_KEY }}
