@@ -85,17 +85,27 @@ bucket and the 1 USD budget. The live configurations refer to the boundaries by
 name, so the bootstrap has to run before the first deploy. Everything else is applied afterwards by the
 pipeline.
 
-1. Look up the immutable GitHub ids:
+1. Look up the immutable GitHub ids and check the subject format:
 
    ```sh
    gh api repos/lukislp/push-relay --jq '{repository_id: .id, owner_id: .owner.id}'
+   gh api repos/lukislp/push-relay/actions/oidc/customization/sub
    ```
+
+   The second call must show `"use_immutable_subject": true` and a
+   `sub_claim_prefix` of the form `repo:OWNER@OWNER_ID/REPO@REPO_ID`. The deploy
+   role trusts exactly `<sub_claim_prefix>:environment:production`; AWS refuses
+   a GitHub OIDC trust that has no condition on `sub`. If the repository still
+   uses the classic subject (`repo:OWNER/REPO:...`), switch immutable subject
+   claims on first, or the role can never be assumed.
 
 2. Write a tfvars file **outside the repository** (start from
    `infra/bootstrap/example.tfvars`):
 
    ```hcl
    account_id                  = "<12-digit account id>"
+   github_owner                = "<owner login>"
+   github_repository           = "<repository name>"
    github_repository_id        = "<repository_id>"
    github_owner_id             = "<owner_id>"
    state_bucket_name           = "<globally unique bucket name>"
@@ -442,9 +452,10 @@ Record the result (passed, or inconclusive and why) next to the phase 0 gate.
 
 ### (d) The OIDC trust holds, checked the safe way round
 
-The deploy role's trust policy pins the repository id, the owner id and the
-environment. Verify it with both a positive and a negative control, in this
-order:
+The deploy role's trust policy pins one exact subject,
+`repo:OWNER@OWNER_ID/REPO@REPO_ID:environment:production`, which carries the
+owner id, the repository id and the environment. Verify it with both a positive
+and a negative control, in this order:
 
 1. **Must succeed.** Run the **Deploy infra** workflow from `main`, approve the
    plan job in the `production` environment, and check that
@@ -461,9 +472,9 @@ order:
    (for example `staging`, created without reviewers): also refused. Delete the
    temporary workflow and environment afterwards.
 
-IAM does not complain about a condition key it does not know: a typo in a claim
-key (for example `repository_owner_idd`) makes the condition never true, so the
-role is **always refused** and never open. That is why step 1 matters: a trust
+The subject is compared exactly: a wrong owner name, id or environment in the
+bootstrap variables makes the condition never true, so the role is **always
+refused** and never open. That is why step 1 matters: a trust
 that is refused in step 1 has a wrong key or value; a trust that is accepted in
 step 2 would be a real hole, and must be fixed before anything else is done.
 Do not treat "step 2 was refused" as proof on its own, because a typo also

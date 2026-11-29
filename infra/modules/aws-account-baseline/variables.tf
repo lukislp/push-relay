@@ -25,6 +25,26 @@ variable "key_path_prefix" {
   }
 }
 
+variable "github_owner" {
+  description = "Login of the GitHub owner (user or organisation) of the repository, as it appears in the subject claim."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9-]*$", var.github_owner))
+    error_message = "github_owner must be a GitHub login: letters, digits and hyphens."
+  }
+}
+
+variable "github_repository" {
+  description = "Name of the GitHub repository allowed to deploy, without the owner, as it appears in the subject claim."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._-]+$", var.github_repository))
+    error_message = "github_repository must be a repository name: letters, digits, dot, underscore and hyphen."
+  }
+}
+
 variable "github_repository_id" {
   description = "Numeric id of the GitHub repository allowed to deploy (immutable, survives renames). Look it up with: gh api repos/OWNER/REPO --jq .id"
   type        = string
@@ -49,6 +69,11 @@ variable "github_environment" {
   description = "Name of the protected GitHub environment (with a required reviewer) a deploy job must run in."
   type        = string
   default     = "production"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._-]+$", var.github_environment))
+    error_message = "github_environment must be a plain environment name without wildcards or colons."
+  }
 }
 
 variable "state_bucket_name" {
