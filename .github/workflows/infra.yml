@@ -30,6 +30,8 @@ env:
   TOFU_VERSION: "1.13.10"
   TFLINT_VERSION: "v0.66.0"
   TRIVY_VERSION: "0.76.2"
+  # One download of the (large) AWS provider per job instead of one per directory.
+  TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.plugin-cache
 
 jobs:
   infra-lint:
@@ -53,6 +55,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Provider cache directory
+        run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
           tofu_version: ${{ env.TOFU_VERSION }}
@@ -88,9 +92,19 @@ jobs:
           tflint --chdir=infra --init
           tflint --chdir=infra --recursive --config="$GITHUB_WORKSPACE/infra/.tflint.hcl" --format=compact
 
-      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
-        with:
-          version: v${{ env.TRIVY_VERSION }}
+      # Trivy is installed from the release tarball with a pinned checksum
+      # instead of setup-trivy, whose install script also needs get.trivy.dev.
+      - name: Install Trivy
+        env:
+          TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/trivy.tar.gz" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tar.gz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/trivy-bin" trivy
+          echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
       # Misconfiguration scan. Every finding fails the job. A rule is suppressed
       # only inline, next to the resource, with the reason (search the code for
       # "trivy:ignore"). The check bundle embedded in the pinned Trivy version
@@ -123,6 +137,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Provider cache directory
+        run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
           tofu_version: ${{ env.TOFU_VERSION }}
@@ -147,6 +163,7 @@ jobs:
         run: |
           set -euo pipefail
           cp -r infra/live/studyatrium infra/live/copied-for-ci
+          rm -rf infra/live/copied-for-ci/.terraform
           tofu -chdir=infra/live/copied-for-ci init -backend=false -input=false
           tofu -chdir=infra/live/copied-for-ci validate
           tofu -chdir=infra/live/copied-for-ci test
