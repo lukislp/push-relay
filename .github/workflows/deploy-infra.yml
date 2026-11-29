@@ -50,7 +50,7 @@ jobs:
   plan:
     name: plan
     if: github.repository == 'lukislp/push-relay' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
     permissions:
@@ -75,6 +75,7 @@ jobs:
             objects.githubusercontent.com:443
             release-assets.githubusercontent.com:443
             registry.opentofu.org:443
+            get.opentofu.org:443
             sts.${{ vars.AWS_REGION }}.amazonaws.com:443
             ${{ vars.TF_STATE_BUCKET }}.s3.${{ vars.AWS_REGION }}.amazonaws.com:443
             lambda.eu-central-1.amazonaws.com:443
@@ -122,9 +123,11 @@ jobs:
           chmod 755 .deploy/pkg/bootstrap
           (cd .deploy/pkg && zip -qX ../relay.zip bootstrap)
           hash="$(openssl dgst -sha256 -binary .deploy/relay.zip | openssl base64 -A)"
-          echo "TF_VAR_package_path=$GITHUB_WORKSPACE/.deploy/relay.zip" >> "$GITHUB_ENV"
-          echo "TF_VAR_package_hash=$hash" >> "$GITHUB_ENV"
-          echo "TF_VAR_app_id=$APP" >> "$GITHUB_ENV"
+          {
+            echo "TF_VAR_package_path=$GITHUB_WORKSPACE/.deploy/relay.zip"
+            echo "TF_VAR_package_hash=$hash"
+            echo "TF_VAR_app_id=$APP"
+          } >> "$GITHUB_ENV"
 
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
@@ -157,7 +160,7 @@ jobs:
   apply:
     name: apply
     needs: plan
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production # second approval, after the plan has been read
     permissions:
@@ -180,6 +183,7 @@ jobs:
             objects.githubusercontent.com:443
             release-assets.githubusercontent.com:443
             registry.opentofu.org:443
+            get.opentofu.org:443
             sts.${{ vars.AWS_REGION }}.amazonaws.com:443
             ${{ vars.TF_STATE_BUCKET }}.s3.${{ vars.AWS_REGION }}.amazonaws.com:443
             lambda.eu-central-1.amazonaws.com:443
