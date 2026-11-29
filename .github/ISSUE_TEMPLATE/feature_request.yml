@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: >
+        Anything app-specific should be expressible as a profile field or an adapter behind an
+        existing port, never as a branch in the core (docs/architecture.md).
+    validations:
+      required: true
