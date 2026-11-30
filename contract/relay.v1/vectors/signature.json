@@ -121,6 +121,30 @@
       }
     },
     {
+      "name": "host_default_port_signed",
+      "description": "The server signed the host with the default port of https (push.example.test:443) although the URL names no port. The signed host is the authority as written in the URL, lower case, WITHOUT the port when it is the default one of the scheme; the relay verifies against push.example.test and the signature does not verify.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "hqokT4vQIcckZC5nQCXI0wtpREtw-_s5rNSFCQlGc-HPa1hKVU5uhjVKzpPcERbIuE3O5lR-yje9AsXpW_xjAA",
+      "valid": false,
+      "result": {
+        "reason": "bad_signature",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "host_upper_case_signed",
+      "description": "The server signed the host in upper case. The signed host is lower case, as the URL is normalised; the signature does not verify.",
+      "host": "push.example.test",
+      "body": "{\"pub\":\"LvZbCImXTjQ7OQD4_fzgNgrxBIn7BelxCNzbBcq8lGE\",\"v\":1}",
+      "signature": "S2_vCTNqwZsxlaGB7aRpC7wkur7yMcvQH8JbCy-B79dfAGNo1yEGgauwJ3zsUFGLYGKTCo6qq2BpE11Cv3SFCw",
+      "valid": false,
+      "result": {
+        "reason": "bad_signature",
+        "result": "rejected"
+      }
+    },
+    {
       "name": "host_with_newline",
       "description": "A host that contains the delimiter of the signed message.",
       "host": "push.example.test\nx",

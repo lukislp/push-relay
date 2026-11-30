@@ -19,7 +19,8 @@ info:
     7.3): a decision the core would make is `200` with a typed result, an oversized body included
     (`rejected` / `too_large`); a request that is not a call of the contract at all (unknown route, wrong
     method, wrong content type, an unreadable body) is refused with a real HTTP status (400, 404, 405, 415)
-    and no body (see `TransportRefusal`). The edge also answers `429` and `503` typed results of its own.
+    and no body (see `TransportRefusal`). The edge also answers `429` and `503` typed results of its own,
+    which a reader MAY read as those results (README, section 7.3, "Reading an answer").
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -129,9 +130,12 @@ paths:
           $ref: "#/components/responses/TransportRefusal"
         "429":
           $ref: "#/components/responses/EdgeLimit"
+        "503":
+          $ref: "#/components/responses/EdgeUnavailable"
         "5XX":
           description: |
-            The relay did not run its core (platform error, throttling). The push may or may not have
+            Any other status (and a `429` or `503` without the typed body named above): the relay did not run
+            its core, or no answer can be trusted (platform error, throttling). The push may or may not have
             reached the provider: an alert MUST NOT be retried on this answer, a background or Live Activity
             push MAY be (README, section 7.2).
   /v1/apps/{app_id}:
@@ -198,11 +202,29 @@ components:
         wrong content type (415), a body that cannot be read (400). A real status and no body, because the
         contract has no typed result for it (README section 7.3). The edge worker answers the same way.
     EdgeLimit:
-      description: The edge worker's per-address limit (not a typed result; approximate, about the stated rate).
+      description: |
+        A limit of the edge worker (per address or per server; approximate, about the stated rate). The body
+        is the typed result `rate_limited` with its `retry_after`. A reader MAY read it as that result (README,
+        section 7.3, "Reading an answer"): the edge limit was applied before anything reached a provider.
+        A `429` without exactly that body is "no answer".
       headers:
         Retry-After:
           schema:
             type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Result"
+    EdgeUnavailable:
+      description: |
+        The edge worker could not get an answer from the relay, or could not decide (its limiter failed). The
+        body is the typed result `unavailable` with `handed_off`. A reader MAY read it as that result
+        (README, section 7.3); with `handed_off: true` it reads as "no answer" for an alert either way.
+        A `503` without exactly that body is "no answer".
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Result"
   schemas:
     B64:
       type: string

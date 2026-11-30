@@ -43,7 +43,9 @@ Go peer read the same number). A member that is specified as an integer is rejec
 4. spells a defined member name with other letter case (`App` is not `app`);
 5. holds `null` for any member (an absent member and a null member are not the same, and null is never
    accepted);
-6. has data after the first JSON value, or nests deeper than 16 levels.
+6. has data after the first JSON value, or nests deeper than 16 levels. The top-level object is level 0;
+   a value at level 17 or deeper is `malformed`. The limit applies to the whole document, so for an
+   envelope it covers `state` and `attributes` too (6.3).
 
 Rules 2 to 4 exist because the edge worker and the relay each verify the same signed bytes and must never
 disagree about what they say. A parser that keeps the last of two equal keys and one that keeps the first
@@ -268,17 +270,24 @@ Vectors: `vectors/ticket.json`, `vectors/device_ref.json`.
 
 ```json
 {
-  "v": 1,
   "app": "example-app",
-  "ticket": "t1.k1.…",
-  "type": "alert",
-  "ts": 1795467000,
+  "body": { },
+  "delivery": { "collapse": "<opaque b64, optional>", "ttl": 3600, "urgency": "normal" },
   "id": "<b64 of 16 random bytes>",
   "pub": "<b64 of the server's Ed25519 public key>",
-  "delivery": { "urgency": "normal", "ttl": 3600, "collapse": "<opaque b64, optional>" },
-  "body": { }
+  "ticket": "t1.k1.…",
+  "ts": 1795467000,
+  "type": "alert",
+  "v": 1
 }
 ```
+
+**Member order.** The relay does not care in which order the members of a document appear: it
+verifies the signature over the bytes it receives and reads the members from them, and an order is never
+a reason to refuse an envelope. The vectors write every object with its members in ascending order of their
+names (byte order), as the example above shows. A client library SHOULD emit that order, so that the
+vectors reproduce byte for byte and two libraries produce the same bytes for the same input. A reader MUST
+NOT depend on it.
 
 All members except `delivery.collapse` are required. `v` is `1`. `ts` is the server's clock. `delivery.ttl`
 is in seconds, 0 to 604800. `delivery.urgency` is `normal`, `time_sensitive` or `critical`, and MUST be one
@@ -292,10 +301,16 @@ Relay-Signature = b64( Ed25519-Sign( server private key,
                        "relay.v1\n" || host || "\n" || exact body bytes ) )
 ```
 
-`host` is the host name the client sent the request to (the relay instance's public name, with a port if one
-is part of it), written as the client wrote it. It binds the signature to one relay instance. A host MUST
-consist of letters, digits and `. - : [ ]` only, so the `"\n"` that ends it cannot occur inside it. The
-signature is 64 bytes.
+`host` is the authority of the URL the client sent the request to (the relay instance's public name), as the
+client writes it in that URL, **in lower case**, and **without a port when the port is the default one of
+the scheme** (443 for `https`, the only scheme the relay is served over). A port that is not the default is
+part of the host (`push.example.org:8443`). So a client that sends to `https://push.example.org:443/v1/push`
+signs `push.example.org`, never `push.example.org:443`, and never `Push.Example.org`. The relay verifies
+against its configured public host (`RELAY_PUBLIC_HOST`, written in exactly that form), never against a
+request header, so a signature over the other spelling does not verify (`bad_signature`; vectors
+`host_default_port_signed` and `host_upper_case_signed`). The host binds the signature to one relay
+instance. It MUST consist of letters, digits and `. - : [ ]` only, so the `"\n"` that ends it cannot occur
+inside it. The signature is 64 bytes.
 
 An Ed25519 verifier MUST reject a signature whose scalar `S` is not smaller than the group order `L`
 (RFC 8032, section 5.1.7). The vector `malleated_s` carries `S + L` and MUST NOT verify. Verifiers differ on
@@ -369,6 +384,17 @@ an opaque `b64` value of 1 to 32 bytes; it reveals no content category to the pr
   Required for every event.
 - `attributes`: an object that satisfies the profile's attributes specification. Present exactly when
   `event` is `start`, absent otherwise.
+
+`state` and `attributes` are embedded values: the relay checks them and hands them to the provider with the
+bytes they have. Two rules follow for a client. (1) *Depth.* The whole envelope may nest at most 16 levels
+below its top-level object (section 1, rule 6); `state` and `attributes` sit at level 2, so a value inside
+them may reach level 16 and no deeper. A field specification (6.4) admits only scalar values, so with any
+profile a nested object or array inside them is `bad_state`; the limit of 16 is a guard of the parser, not a
+promise that nesting is usable. (2) *Integers and number spellings.* A client copies the number tokens of a
+`state` or `attributes` it was given exactly as they were written and never re-encodes them (a parse into a
+float and back changes `42` into `42.0` or `1e2`, which an `integer` field refuses with `bad_state`). The
+integer rule of section 1 applies to every number: no fraction, exponent, leading zero or `-0` where an
+integer is specified, and a magnitude of at most 2^53.
 - `stale_at`, `dismiss_at`: Unix seconds, each within `[ts - 86400, ts + 2592000]`.
 - `alert`: `{ "key": …, "args": […] }`. `key` MUST be a localisation key the profile lists; `args` MUST be an
   array of exactly the number of finite JSON numbers the profile declares for that key. Alert text is never
@@ -411,7 +437,8 @@ Vectors: `vectors/signature.json` (steps 1 to 3 on their own), `vectors/envelope
 Once the relay's core has run, it answers `200` with a typed result, a JSON object with the member `result`.
 A request that is not a call of the contract at all is refused with a real HTTP status and no body, and the edge
 worker adds two typed results with a real status (section 7.3). So a `200` always carries the verdict of the
-relay's core, and any other status means the request was not looked at.
+relay's core; any other status is read by the rules of "Reading an answer" in section 7.3 (a `429` or `503`
+with a typed body of its kind is a result, everything else is "no answer").
 
 | `result` | Meaning | Extra members | What a server does |
 | --- | --- | --- | --- |
@@ -420,9 +447,17 @@ relay's core, and any other status means the request was not looked at.
 | `ticket_expired` | The ticket is past its lifetime. | none | Keep the row; the app renews the ticket at its next start. |
 | `ticket_invalid` | The ticket cannot be read or does not match this server or app. | none | Delete the ticket; the app registers again. |
 | `rejected` | The envelope is malformed or not allowed. | `reason` | Do not retry the same envelope; fix the cause. |
-| `clock_skew` | `ts` is outside the window. | `relay_time` (Unix seconds) | Fix the clock, or sign with `relay_time` as the new reference; retry once. |
+| `clock_skew` | `ts` is outside the window. | `relay_time` (Unix seconds) | Fix the clock, or sign with `relay_time` as the new reference; retry once (see below). |
 | `rate_limited` | A limit was reached. | `retry_after` (seconds, integer) | Retry after that time. |
 | `unavailable` | The provider or the relay could not take the push. | `handed_off` (boolean) | Retry with backoff when `handed_off` is `false` (see 7.2). |
+
+**Using `relay_time`.** A client MAY use the `relay_time` of a `clock_skew` answer to correct the `ts` of ONE
+retry of the same request: it signs the request again (same `id`, same ciphertext, `ts` from `relay_time` plus
+the time it waited, new signature) and sends it once. It MUST NOT keep an offset between its clock and the
+relay's, and MUST NOT apply a correction to any other request: a stored offset would let one forged answer
+move every later timestamp. A `relay_time` that differs from the client's own clock by more than 24 hours
+(86400 seconds) is ignored: the answer is then handled as a `rejected` one, with no retry and no correction.
+A second `clock_skew` is a fault of the server (7.2).
 
 **7.1 Reasons.** `reason` is a fixed vocabulary; it never contains, quotes or hints at any part of the input.
 
@@ -457,9 +492,10 @@ relay's core, and any other status means the request was not looked at.
 - `rate_limited`: retry no earlier than `retry_after` seconds after the answer.
 - `unavailable` with `handed_off: false`: the push provably did not reach the provider; retry with
   exponential backoff.
-- `unavailable` with `handed_off: true`, or no answer at all (timeout, connection reset, any status other
-  than 200): the push may be on its way. An **`alert` MUST NOT be retried** in that case: it could show twice.
-  A `background` or `liveactivity` push is idempotent and MAY be retried with backoff.
+- `unavailable` with `handed_off: true`, or no answer at all (timeout, connection reset, and every answer
+  that section 7.3 does not let a client read as a result): the push may be on its way. An **`alert` MUST NOT
+  be retried** in that case: it could show twice. A `background` or `liveactivity` push is idempotent and MAY
+  be retried with backoff.
 - The relay is best effort and has no SLA.
 
 **7.3 Two kinds of answer.** The relay and the edge worker split their answers the same way, so a server
@@ -482,9 +518,28 @@ sees one contract whichever side answered.
 
    The edge worker gives `403` (plain http, a denied server), `404` and `405` in the same form.
 
-A server reads every answer other than `200` as "no answer" (7.2): the safe reading for both. A `5xx` is
-never a verdict of the relay's core; the relay itself uses it only for a fault inside the process, with the
-body `{"result":"unavailable","handed_off":true}`: the push may be on its way.
+**Reading an answer** (normative; the same rule for the relay and the edge worker). A client reads the
+answer to `POST /v1/push` (and to `POST /v1/register`) by its status and body:
+
+1. HTTP `200`: the body is the typed result, if and only if it is exactly one of the shapes of
+   `result.schema.json` under the JSON rules of section 1. A `200` with any other body is "no answer".
+2. HTTP `429` or `503` **whose body is a valid typed result of the kind the status names** (`429`:
+   `rate_limited` with its `retry_after`; `503`: `unavailable` with its `handed_off`) MAY be read as that
+   result. The edge worker sends these for its own limits and for failures it knows about, and an edge limit
+   provably did not reach a provider; reading it lets a server retry an alert it would otherwise have to
+   give up on. A `429` or `503` with another body, or none, is "no answer".
+3. Every other status (including every other `4xx` and `5xx`, a redirect and a `2xx` that is not `200`), a
+   transport failure and a timeout are "no answer": the push may or may not be on its way, and an alert is
+   not retried (7.2).
+
+What is sent today. The edge worker answers `429` with `{"result":"rate_limited","retry_after":n}` and a
+`Retry-After` header when a limit is reached, and `503` with `{"result":"unavailable","handed_off":h}` when its
+limiter cannot answer (`h` false) or when no region gave an answer (`h` as the failover rule decides); both
+conform. The relay never answers `429`: a provider's throttling reaches the server as a `200`
+`rate_limited`. The relay answers `503` only to `GET /healthz`, with `{"status":"unavailable"}`, which is no
+typed result and therefore "no answer" under rule 2; it answers `500` with
+`{"result":"unavailable","handed_off":true}` for a fault inside the process, which is "no answer" under rule 3
+(and means the same). So neither side needs a change to conform.
 
 Body caps: `POST /v1/push` 8192 bytes, `POST /v1/register` 16384, `POST /v1/challenge` 1024. The edge worker
 and the relay use the same figures. The relay reads a body only through a reader that stops at the cap.
@@ -520,7 +575,8 @@ the `free_text` rule of 6.4 holds.
 | Member | Meaning |
 | --- | --- |
 | `app_id` | The app this instance serves. |
-| `platforms.ios` | `team_id` (10 upper-case letters or digits), `bundle_id`, `environments` (accepted token environments), `attest_environment`. |
+| `platforms.ios` | `team_id` (10 upper-case letters or digits), `bundle_id`, `environments` (accepted token environments), `attest_environment`, and optionally `delivery_settings`. |
+| `platforms.ios.delivery_settings` | Settings for the adapter that delivers pushes of the platform: a flat object of names to strings, at most 16 entries; a name is 1 to 32 characters of `a-z`, `0-9` and `_`, starting with a letter; a value is 1 to 128 printable ASCII characters without a space. The relay's core checks that shape and carries the map; it does not know what a name means. The delivering adapter defines the names it knows and needs, refuses to start with a name it does not know or without one it needs, and says so in an error that names the setting and never its value. |
 | `types` | Allowed push types. |
 | `urgency` | Allowed urgency levels. |
 | `limits` | Per allowed urgency: `requests` per `window_seconds`. |
@@ -540,18 +596,40 @@ never decrypts; it only checks the shape of `e` (6.3). This section is for the l
 - Additional authenticated data: `app_id || 0x00 || type || 0x00 || kid`, where `type` is the push type
   (`alert`) and the three are the exact strings, UTF-8. The 0x00 bytes are separators; none of the three
   contains one.
-- The plaintext is a compact JSON object (title, body, optional members, and the envelope `id`).
+- **The plaintext layout.** The plaintext is one compact JSON object with these members, and the app's
+  notification extension reads exactly this:
+
+  | Member | Type | Meaning |
+  | --- | --- | --- |
+  | `title` | string, optional | The title of the notification. |
+  | `body` | string, optional | The body of the notification. |
+  | `id` | string, **required** | The `id` of the envelope this content travels in: 22 characters of `b64` (16 bytes). |
+
+  At least one of `title` and `body` is present. A reader ignores every other member (forward
+  compatibility: a later writer may add one without breaking an older app), and refuses the plaintext when
+  `id` is missing, is not a string or is not of the syntax of an envelope `id`, when neither `title` nor
+  `body` is present, when `title` or `body` is present but not a string, or when the JSON rules of section 1
+  are broken (invalid UTF-8, a duplicate member at any depth, a `null` member, more than 16 levels). A writer
+  emits the members in ascending order of their names (`body`, `id`, `title`), as the vectors do, and encodes
+  strings with the minimal escapes (`"`, `\`, control characters), non-ASCII text as UTF-8.
 - **Padding.** The plaintext is padded with trailing spaces (0x20) to the next multiple of 256 bytes. Spaces
   after the closing brace are insignificant whitespace in JSON, so the padded text still parses to the same
   value, with no length prefix and no ambiguity. A compact plaintext that is already a multiple of 256 bytes
-  gets no padding. The padded plaintext is at most 2560 bytes; an encrypter MUST refuse a longer one.
+  gets no padding. The padded plaintext is at most **2560 bytes** (10 blocks of 256); an encrypter MUST refuse
+  a longer one. `title` and `body` have no limit of their own: they share the 2560 bytes with `id` and the
+  JSON syntax, and the length counts the bytes of the compact text (UTF-8, after escaping). The longest body
+  a plaintext of `body` and `id` alone can carry is 2520 bytes of compact text.
 - A decrypter authenticates first and parses the padded text as JSON second.
 - The alert is sent with a neutral fallback text which the app's extension replaces after decryption. If the
   extension cannot decrypt, the fallback stays.
 - Background pushes carry no content. Live Activity state is not encrypted, because the system renders it
   without app code; the profile limits what it may contain (6.4).
 
-Vectors: `vectors/content.json`, including cases that MUST fail to decrypt.
+Vectors: `vectors/content.json`: `encrypt` holds contents a reader accepts (every one carries `id` and at
+least one of `title` and `body`; one has an unknown member that is ignored; `maximum` is exactly 2560 bytes),
+`decrypt_fail` holds ciphertexts that MUST NOT authenticate, and `reader_reject` holds ciphertexts that
+authenticate but whose plaintext a reader MUST refuse (no `id`, an `id` of the wrong type or syntax, neither
+`title` nor `body`, a member of the wrong type, `null`, a duplicate member).
 
 ## 10. Test vectors
 
@@ -561,14 +639,14 @@ seed, token and nonce in them is TEST ONLY**, derived from a public label, and p
 | File | Content |
 | --- | --- |
 | `keys.json` | The test server keys and ids, the key rings (hex), the test host, and the reference time `t0`. All other files refer to it. |
-| `signature.json` | Steps 1 to 3 of 6.2 on small bodies: valid, tampered body, tampered host, wrong key, `S + L`, bad encodings, duplicate `pub`, oversize. |
+| `signature.json` | Steps 1 to 3 of 6.2 on small bodies: valid, tampered body, tampered host, a host signed with the default port or in upper case, wrong key, `S + L`, bad encodings, duplicate `pub`, oversize. |
 | `challenge.json` | Issue (fixed nonce, exact string) and verify (valid, expired, bad MAC, unknown kid, malformed). |
 | `ticket.json` | Seal (fixed nonce, exact string and plaintext) and open (valid, expired, renewable or not, wrong ring, tampered, unknown kid, malformed). |
 | `device_ref.json` | Key, server id, token, expected reference; the same token under two servers and under two keys. |
 | `registration.json` | Registration bodies with the expected values or reasons, and the attestation hash. |
 | `register_request.json` | The body of `POST /v1/register` (section 4.1): wrappers with the decoded registration, the proof and the attestation hash, and the wrappers that are refused. |
 | `envelope.json` | Complete requests (host, signature header, body bytes, clock), with the expected neutral push or the expected result. Covers every row of 6.2 and pairs of flaws (`order_*`). |
-| `content.json` | Content encryption: key, nonce, plaintext, exact `e`; cases that must fail to decrypt; an input an encrypter must refuse. |
+| `content.json` | Content encryption: key, nonce, plaintext, exact `e`; cases that must fail to decrypt; cases that decrypt but a reader must refuse (the plaintext layout of section 9); an input an encrypter must refuse. |
 
 How to use them: load `keys.json`; build the rings from `rings.*.keys_hex` with `current`; for each case,
 feed the inputs to the function under test and compare with the expectation. Bodies are in `body` (a JSON

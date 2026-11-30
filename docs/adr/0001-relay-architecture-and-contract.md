@@ -231,7 +231,11 @@ Once the core ran, the relay answers `200` with a typed result; an oversized
 body is `rejected` / `too_large`, as the core says it. A request that is not a
 call of the contract at all (unknown route, wrong method, wrong content type, a
 body that cannot be read) gets a real HTTP status and no body. The edge worker
-splits its answers the same way (contract README, section 7.3).
+splits its answers the same way (contract README, section 7.3). A client
+reads a `429` or `503` whose body is the typed result of its kind
+(`rate_limited`, `unavailable`) as that result, because an edge limit provably
+did not reach a provider; every other status is "no answer", and an alert is
+not retried on it.
 
 | Result | Meaning | Server action |
 | --- | --- | --- |
@@ -251,9 +255,12 @@ splits its answers the same way (contract README, section 7.3).
   with the notification extension.
 - `e = b64(nonce ‖ ciphertext ‖ tag)`, random 96-bit nonce.
 - Additional authenticated data: `app_id ‖ 0x00 ‖ type ‖ 0x00 ‖ kid`.
-- The plaintext is JSON with title, body, optional fields and the envelope
-  `id`, padded with trailing spaces (insignificant JSON whitespace) to a
-  multiple of 256 bytes. The limit for the padded plaintext is 2,560 bytes.
+- The plaintext is one JSON object with the optional strings `title` and
+  `body` (at least one of them) and the required string `id`, the envelope's
+  `id`; members it does not define are ignored by a reader. It is padded with
+  trailing spaces (insignificant JSON whitespace) to a multiple of 256 bytes.
+  The limit for the padded plaintext is 2,560 bytes. The exact layout is in
+  the contract README, section 9.
 - The alert is sent with a neutral localised fallback. The extension replaces
   it after decryption. If it cannot decrypt, the fallback stays.
 - Background pushes carry no content. Live Activity state is not encrypted,
@@ -325,7 +332,19 @@ Cut-over order for an app:
 
 ## 12. To verify before the contract is frozen
 
-- App Attest on Mac Catalyst and during App Review.
+Answered:
+
+- App Attest on Mac Catalyst: Apple's documentation says that
+  `DCAppAttestService.isSupported` is `false` on a Mac, "This includes Mac
+  Catalyst apps, and iOS or iPadOS apps running on Apple silicon"
+  (<https://developer.apple.com/documentation/devicecheck/dcappattestservice/issupported>,
+  read 2026-11-29 for `docs/adapters/appattest.md`). A Catalyst build cannot
+  attest, so the Mac app gets local reminders only and registers no device.
+  The behaviour of a real Catalyst build is still to be seen on a Mac.
+
+Still open:
+
+- App Attest during App Review (Apple's pages say nothing).
 - Whether one topic-specific APNs key covers the app topic and its
   `push-type.liveactivity` topic.
 - Whether a notification extension may raise the interruption level.
