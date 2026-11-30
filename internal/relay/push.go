@@ -44,8 +44,10 @@ func NewPush(profile *core.Profile, rings *KeyRings, clock ports.Clock, host str
 //   - unavailable with handed_off false when the ticket ring cannot be loaded or no
 //     gateway is registered for the platform: nothing reached a provider;
 //   - the gateway's verdict, when it is one a gateway may give (ports.PushGateway);
-//   - unavailable with handed_off true when the gateway returns an error or a result it
-//     may not give: the push may be on its way, and an alert must not be retried.
+//   - unavailable with handed_off true when the gateway returns an error (it cannot say
+//     what happened) or a result it may not give: the push may be on its way, and an
+//     alert must not be retried. A gateway that knows nothing was sent returns
+//     unavailable with handed_off false and a nil error, and that passes through.
 func (p *Push) Run(ctx context.Context, signature string, body []byte) core.Result {
 	ring, err := p.rings.Ring(ctx, core.PurposeTicket)
 	if err != nil {

@@ -148,10 +148,12 @@ func newClient(t Timeouts, opts Options) *http.Client {
 
 // Deliver sends p to the provider and reports the provider's verdict.
 //
-// The result is always meaningful when the error is nil. A non-nil error means the
-// gateway could not obtain a provider token (the key source failed or the key is
-// unusable); the result is then unavailable with handed_off false, because nothing
-// was sent. The error never contains key material.
+// When the gateway cannot obtain a provider token (the key source failed or the key is
+// unusable) nothing has been written yet, so the answer is unavailable with handed_off
+// false and a nil error (ports.PushGateway: nothing sent is a verdict, not an error).
+// The reason is not lost: Ready reports the same failure, and its error never contains
+// key material. The error of Deliver is nil on every path; it stays in the signature
+// for the port.
 func (g *Gateway) Deliver(ctx context.Context, p core.Push) (core.Result, error) {
 	st, ok := g.envs[p.Environment]
 	if !ok {
@@ -171,7 +173,7 @@ func (g *Gateway) Deliver(ctx context.Context, p core.Push) (core.Result, error)
 
 	tok, err := st.tokens.current(ctx)
 	if err != nil {
-		return core.Unavailable(false), err
+		return core.Unavailable(false), nil // nothing was written yet
 	}
 	for attempt := 0; ; attempt++ {
 		out := st.send(ctx, req, tok.value)
@@ -187,7 +189,9 @@ func (g *Gateway) Deliver(ctx context.Context, p core.Push) (core.Result, error)
 		switch fault {
 		case tokenRenew:
 			if tok, err = st.tokens.replace(ctx, tok.value); err != nil {
-				return core.Unavailable(false), err
+				// The first request did reach the provider (it refused the token), so this is
+					// not a "nothing sent" case: the safe reading, as before this rule existed.
+					return core.Unavailable(true), nil
 			}
 		case tokenReconnect:
 			st.newConnections()

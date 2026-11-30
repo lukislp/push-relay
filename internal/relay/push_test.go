@@ -159,6 +159,24 @@ func TestPushAnswersUnavailableHandedOffWhenTheGatewayMisbehaves(t *testing.T) {
 	}
 }
 
+// TestAGatewayThatKnowsNothingWasSentIsBelievedOnlyWithoutAnError pins the rule of
+// ports.PushGateway: unavailable with handed_off false and a nil error reaches the server
+// as "not sent", while any non-nil error means "the gateway cannot say" and is answered
+// as handed_off true, whatever result came with it.
+func TestAGatewayThatKnowsNothingWasSentIsBelievedOnlyWithoutAnError(t *testing.T) {
+	f := newPushFixture(t)
+	f.gw.res, f.gw.err = core.Unavailable(false), nil
+	wantResult(t, f.run(f.alert()), core.Unavailable(false))
+
+	f = newPushFixture(t)
+	f.gw.res, f.gw.err = core.Unavailable(false), errors.New("the gateway cannot say")
+	wantResult(t, f.run(f.alert()), core.Unavailable(true))
+
+	f = newPushFixture(t)
+	f.gw.res, f.gw.err = core.Result{}, errors.New("boom")
+	wantResult(t, f.run(f.alert()), core.Unavailable(true))
+}
+
 func TestPushWithoutAGatewayIsUnavailableAndNothingIsHandedOff(t *testing.T) {
 	f := newPushFixture(t)
 	uc, err := NewPush(f.profile, f.rings, f.clock, testHost, nil)

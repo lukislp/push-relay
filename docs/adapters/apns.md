@@ -18,9 +18,13 @@ res, err := gw.Deliver(ctx, push) // (core.Result, error)
   types are `apns-production` and `apns-development` (`apns.KeyTypeProduction`, `apns.KeyTypeDevelopment`).
   The kid is the provider's 10-character key id; the bytes are the PEM text of the `.p8` file.
 - `apns.Clock` is `Now() time.Time`.
-- `Deliver` returns a non-nil error only when no provider token could be made (the key source failed, no key
-  exists, the key is unusable). The result is then `unavailable`, `handed_off: false`, because nothing was
-  sent. In every other case the error is nil and the result carries the verdict.
+- `Deliver` returns a nil error on every path; the result carries the verdict. When no provider token could be
+  made (the key source failed, no key exists, the key is unusable) nothing has been written, so the result is
+  `unavailable`, `handed_off: false` with a nil error. This is the rule of `ports.PushGateway`: a gateway that
+  knows nothing was sent says so as a result; a non-nil error would mean "the gateway cannot say" and the
+  application layer would answer `handed_off: true`, so a server would never retry an alert although no
+  byte left the process. The failure itself stays visible through `Ready`, which returns the same error
+  (`ErrKeysUnavailable`, `ErrNoKey`, `ErrKeyInvalid`) without key material.
 - `Options` is for tests: `RootCAs` (trust a test CA; certificate verification is never switched off),
   `Endpoints` (host:port per environment) and `Transport` (inject faults).
 
@@ -61,7 +65,8 @@ timeout of a function.
 
 `Gateway.KeyTypes()` lists the provider key types the gateway asks for (one per environment it serves) and
 `Gateway.Ready` reports whether it can sign for each of them, without any call to the provider; the health
-route of a push function uses it.
+route of a push function uses it. Decided by the owner on 2026-11-30: a push function reports not ready
+(health `unavailable`) while its provider key is missing or unreadable.
 
 ### The port's list of refusals
 
@@ -109,6 +114,14 @@ alerts with `10`: the choice is the relay's, not Apple's rule. Urgency still dri
 the sound of an alert, not the delivery priority. Live Activity updates keep the budget-friendly `5` for
 `normal`: a server that needs a prompt Live Activity update (a phase change with an alert) must send it with
 `time_sensitive`.
+
+Decided by the owner on 2026-11-30:
+
+- Alerts always go out with `apns-priority` `10`, whatever the urgency.
+- Live Activity updates use priority `5` for `normal` and `10` for `time_sensitive` and `critical`, so a
+  server sends timer phase changes as `time_sensitive`.
+- A push function reports not ready (health `unavailable`) while its provider key is missing or unreadable
+  (see `Gateway.Ready` above).
 
 ### Alert
 
@@ -187,6 +200,7 @@ Transport failures (no answer):
 
 | Failure | Result | `handed_off` |
 | --- | --- | --- |
+| no provider token could be made (key source failed, no key, key unusable, token signing failed): nothing was written, the error is nil | `unavailable` | false |
 | connection refused, DNS failure, TLS failure (untrusted certificate, handshake aborted), caller context already done | `unavailable` | false |
 | request failed before its headers were encoded | `unavailable` | false |
 | any failure after the transport began writing the headers: timeout waiting for the answer, connection reset or closed, GOAWAY, cancelled context | `unavailable` | true |
@@ -215,7 +229,9 @@ cannot be processed by the provider, but the adapter does not rely on that.
   mean the push was not accepted. It is done once; a second refusal is `unavailable`. Concurrent pushes that
   were refused with the same token share one renewal. A forced renewal may come sooner than 20 minutes after
   the previous one; the provider only objects to that on the same connection (`TooManyProviderTokenUpdates`),
-  which maps to `unavailable`, not handed off.
+  which maps to `unavailable`, not handed off. When that second read of the key source fails, the first
+  request has already reached the provider (it refused the token), so the answer is `unavailable`,
+  `handed_off: true`, not "nothing sent".
 - A change of the signing kid (rotation) replaces the connection pool, because the provider ties a connection to
   the first key it saw (`UnrelatedKeyIdInToken`).
 

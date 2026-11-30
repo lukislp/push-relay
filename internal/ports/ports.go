@@ -113,10 +113,13 @@ type KeySource interface {
 // throttling refused the call before it was processed). A server that sees false
 // retries an alert, so a wrong false can show one notification twice.
 //
-// A non-nil error means the gateway could not give any verdict (a bug, a cancelled
-// context); the caller then answers core.Unavailable(true), the safe reading. The
-// push holds the device token: a gateway reveals it only to the provider and never
-// writes it to a log or an error.
+// Nothing sent is a verdict, not an error. A gateway that knows nothing was sent (it
+// could not obtain the credentials it signs with, or refused the push before it began
+// to write the request) returns core.Unavailable(false) with a nil error. A non-nil
+// error means the gateway cannot say what happened (a bug, a state it cannot account
+// for); the caller then answers core.Unavailable(true), the safe reading, whatever
+// result came with the error. The push holds the device token: a gateway reveals it
+// only to the provider and never writes it to a log or an error.
 type PushGateway interface {
 	// Deliver sends the push.
 	Deliver(ctx context.Context, push core.Push) (core.Result, error)
