@@ -9,15 +9,19 @@ reads it from there (`RELAY_PROFILE_PATH`); see `docs/ops/aws-setup.md`, section
 The relay refuses to start with a profile it does not accept, and a push function refuses to start when
 the delivery settings of the profile lack something the gateway needs (the error names the setting).
 
-## Status: `studyatrium.json` does not exist yet
+A test loads every profile of this directory the way the binary does and builds the gateway
+configuration from it (`cmd/relay/profiles_test.go`), so a profile a function would refuse at start fails
+in CI. The file name is the app id.
 
-It is not committed because two of its values cannot be established from public sources, and none is
-guessed.
-
-### Known, with the source
+## `studyatrium.json`
 
 | Value | Source |
 | --- | --- |
+| team id `GAP8W46W8A` | given by the owner, 2026-11-30 (a team id is part of every App ID and no secret) |
+| fallback keys `push.fallback.title`, `push.fallback.body` | owner decision 2026-11-30. The keys are names only: the app's string table and its notification service extension do not have them yet, they come with the app change that adds relay push. Until then an alert that cannot be decrypted would show the raw key. |
+| limits: 60 `normal` and 30 `time_sensitive` requests per server and minute | owner decision 2026-11-30 |
+| urgency without `critical`, no `alert_keys` | owner decision 2026-11-30 |
+| bounds of the numeric state fields | a proposal of the author of the file, not an owner decision: a phase of at most one day, at most 1000 rounds |
 | bundle id `app.studylife.mobile` | `lukislp/studylife-app`, `README.md` ("app.studylife.mobile: iOS app, also the Mac Catalyst app") and `scripts/apple/entitlements/ios-app.plist` |
 | push types `alert`, `background`, `liveactivity` | requested for the first app |
 | push-to-start off, no free-text Live Activity fields | requested for the first app |
@@ -29,21 +33,16 @@ The content state of the Live Activity, as the Swift type declares it (and as it
 `secondsLeft` Int, `phaseTotalSeconds` Int, `round` Int, `totalRounds` Int. The attributes type is
 `TimerActivityAttributes` with one field, `title`, which is not needed while push-to-start is off.
 
-### Needs the owner
+## Adding a profile
 
-- **The Apple team id** (10 upper-case letters or digits). The public repository holds only placeholders
-  (`YOUR_TEAM_ID`, a test value in its scripts) and takes the real one from the secret `APPLE_TEAM_ID`.
-- **The two fallback keys** (`fallback_body_key`, optionally `fallback_title_key`): keys of the app's string
-  table for the neutral text of an alert the extension cannot decrypt. The public repository has no
-  notification service extension and no such strings, so the keys do not exist yet.
-- The **limits** per urgency and the numeric **bounds** of the state fields below (the numbers are a
-  proposal, taken from nothing but common sense).
-- Whether `alert_keys` are wanted (alerts of a Live Activity by key). Without them the profile needs no
-  naming rule for them.
+A new app needs: the Apple team id (10 upper-case letters or digits), the bundle id, the fallback keys
+(`fallback_body_key`, optionally `fallback_title_key`: keys of the app's string table for the neutral text
+of an alert the extension cannot decrypt), the limits per urgency, and, for Live Activities, the state
+fields with their bounds. `alert_keys` (alerts of a Live Activity by key) need a naming rule in the
+delivery settings.
 
-### Skeleton
-
-Replace every `<...>`; the bounds are a proposal. Do not commit placeholders: the file must parse.
+The skeleton below has the shape of `studyatrium.json`. Replace every `<...>`. Do not commit
+placeholders: the file must parse.
 
 ```json
 {
