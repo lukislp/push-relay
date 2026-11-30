@@ -6,6 +6,13 @@ export type Urgency = "normal" | "time_sensitive" | "critical";
 export const PUSH_TYPES: readonly PushType[] = ["alert", "background", "liveactivity"];
 export const URGENCIES: readonly Urgency[] = ["normal", "time_sensitive", "critical"];
 
+/**
+ * The relay's own limit for an envelope body (`MaxEnvelopeBytes`, contract README section 6). The
+ * 4096-byte figure is the provider's payload limit, which applies to the payload a gateway builds,
+ * not to the envelope.
+ */
+export const MAX_ENVELOPE_BYTES = 8192;
+
 export type LimitPeriodSeconds = 10 | 60;
 
 /** One target region: the two origins of its functions. */
