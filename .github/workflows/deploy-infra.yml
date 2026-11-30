@@ -14,8 +14,10 @@ name: Deploy infra
 #   AWS_REGION           region of the state bucket
 #   TF_STATE_BUCKET      state bucket created by the bootstrap
 #   TF_VAR_account_id    AWS account id
-#   TF_VAR_profile_path, TF_VAR_register_reserved_concurrency,
-#   TF_VAR_push_reserved_concurrency   per-app values
+#   TF_VAR_profile_path, TF_VAR_public_host, TF_VAR_register_reserved_concurrency,
+#   TF_VAR_push_reserved_concurrency   per-app values (profile_path is where the profile lies in the
+#                                      package, for example /var/task/profiles/studyatrium.json;
+#                                      public_host is the host name servers sign)
 on:
   workflow_dispatch:
     inputs:
@@ -26,13 +28,15 @@ on:
         type: string
       package_source:
         description: >
-          Where the deployment zip comes from. Phase 0 only has the stub
-          (an inert placeholder that answers nothing). A real build is added
-          here when the relay binary exists.
+          Where the deployment zip comes from. build compiles ./cmd/relay for
+          linux/arm64 and packs it as bootstrap with the profiles/<app>.json
+          of the app (infra/scripts/build-package.sh). stub is the inert
+          phase 0 placeholder that answers nothing.
         required: true
-        default: stub
+        default: build
         type: choice
         options:
+          - build
           - stub
 
 # One deploy at a time per app; a running apply is never cancelled.
@@ -60,6 +64,7 @@ jobs:
       APP: ${{ inputs.app }}
       TF_VAR_account_id: ${{ vars.TF_VAR_account_id }}
       TF_VAR_profile_path: ${{ vars.TF_VAR_profile_path }}
+      TF_VAR_public_host: ${{ vars.TF_VAR_public_host }}
       TF_VAR_register_reserved_concurrency: ${{ vars.TF_VAR_register_reserved_concurrency }}
       TF_VAR_push_reserved_concurrency: ${{ vars.TF_VAR_push_reserved_concurrency }}
     steps:
@@ -77,6 +82,9 @@ jobs:
             release-assets.githubusercontent.com:443
             registry.opentofu.org:443
             get.opentofu.org:443
+            raw.githubusercontent.com:443
+            proxy.golang.org:443
+            sum.golang.org:443
             sts.eu-central-1.amazonaws.com:443
             sts.eu-west-1.amazonaws.com:443
             ${{ vars.TF_STATE_BUCKET }}.s3.${{ vars.AWS_REGION }}.amazonaws.com:443
@@ -91,10 +99,12 @@ jobs:
           REGION: ${{ vars.AWS_REGION }}
           BUCKET: ${{ vars.TF_STATE_BUCKET }}
           ACCOUNT: ${{ vars.TF_VAR_account_id }}
+          PROFILE_PATH: ${{ vars.TF_VAR_profile_path }}
+          PUBLIC_HOST: ${{ vars.TF_VAR_public_host }}
         run: |
           set -euo pipefail
           missing=0
-          for name in ROLE REGION BUCKET ACCOUNT; do
+          for name in ROLE REGION BUCKET ACCOUNT PROFILE_PATH PUBLIC_HOST; do
             if [ -z "${!name}" ]; then
               echo "::error::environment variable for $name is not set in the production environment"
               missing=1
@@ -115,9 +125,31 @@ jobs:
           tofu_version: ${{ env.TOFU_VERSION }}
           tofu_wrapper: false
 
+      # The real package: ./cmd/relay for linux/arm64 as bootstrap plus the profile of the app
+      # at the path the function reads (TF_VAR_profile_path). The script is tested
+      # (tools/package) and prints the path and the hash that OpenTofu is given.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: inputs.package_source == 'build'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the package
+        if: inputs.package_source == 'build'
+        env:
+          PROFILE_PATH: ${{ vars.TF_VAR_profile_path }}
+        run: |
+          set -euo pipefail
+          mkdir -p .deploy
+          infra/scripts/build-package.sh "$APP" "$PROFILE_PATH" "$GITHUB_WORKSPACE/.deploy" | tee .deploy/package.env
+          {
+            tail -n 2 .deploy/package.env
+            echo "TF_VAR_app_id=$APP"
+          } >> "$GITHUB_ENV"
+
       # Phase 0 stub: a zip with an executable that does nothing. Lambda only
       # needs a valid package; the gate calls never reach the code.
       - name: Build the stub package
+        if: inputs.package_source == 'stub'
         run: |
           set -euo pipefail
           mkdir -p .deploy/pkg
@@ -172,6 +204,7 @@ jobs:
       APP: ${{ inputs.app }}
       TF_VAR_account_id: ${{ vars.TF_VAR_account_id }}
       TF_VAR_profile_path: ${{ vars.TF_VAR_profile_path }}
+      TF_VAR_public_host: ${{ vars.TF_VAR_public_host }}
       TF_VAR_register_reserved_concurrency: ${{ vars.TF_VAR_register_reserved_concurrency }}
       TF_VAR_push_reserved_concurrency: ${{ vars.TF_VAR_push_reserved_concurrency }}
     steps:

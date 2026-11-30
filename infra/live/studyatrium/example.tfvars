@@ -6,6 +6,9 @@ app_id       = "studyatrium"
 account_id   = "000000000000"
 profile_path = "profiles/studyatrium.json"
 
+# The host servers sign: lower case, no port when it is the default one of https. A placeholder.
+public_host = "push.example.invalid"
+
 # The zip is built elsewhere. For the phase 0 gate a stub is enough
 # (docs/ops/aws-setup.md, section "Phase 0 gate").
 package_path = "build/relay.zip"

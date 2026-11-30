@@ -45,6 +45,20 @@ variable "profile_path" {
   type        = string
 }
 
+variable "public_host" {
+  description = "The public host name of this instance as servers sign it: the authority of the URL they send to, lower case, without a port when it is the default one of https (contract README, section 6.1). Handed to the relay as RELAY_PUBLIC_HOST. The same value serves both regions: they sit behind one name."
+  type        = string
+
+  validation {
+    condition = (
+      length(var.public_host) <= 253
+      && can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(:[0-9]{1,5})?$", var.public_host))
+      && !endswith(var.public_host, ":443")
+    )
+    error_message = "public_host must be a lower-case host name of at least two labels, optionally with a port that is not 443 (for example push.example.org)."
+  }
+}
+
 variable "package_path" {
   description = "Path of the prebuilt deployment zip (linux/arm64 binary named after the handler). This module does not build."
   type        = string

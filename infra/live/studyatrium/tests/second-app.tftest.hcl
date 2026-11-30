@@ -41,6 +41,7 @@ mock_provider "aws" {
 variables {
   account_id                    = "123456789012"
   profile_path                  = "profiles/app.json"
+  public_host                   = "push.example.invalid"
   package_path                  = "relay.zip"
   package_hash                  = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
   register_reserved_concurrency = 2

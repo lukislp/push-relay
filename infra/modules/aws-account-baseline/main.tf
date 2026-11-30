@@ -73,7 +73,7 @@ resource "aws_iam_policy" "exec_boundary" {
       {
         Sid      = "ReadKeyParameters"
         Effect   = "Allow"
-        Action   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
+        Action   = ["ssm:GetParametersByPath"] # the one call the key source makes (docs/adapters/ssmkeys.md)
         Resource = local.key_path_arns
       },
       {

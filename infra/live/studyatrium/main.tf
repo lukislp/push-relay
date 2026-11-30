@@ -21,6 +21,7 @@ module "primary" {
   account_id                    = var.account_id
   name_prefix                   = var.name_prefix
   profile_path                  = var.profile_path
+  public_host                   = var.public_host
   package_path                  = var.package_path
   package_hash                  = var.package_hash
   edge_principal_arn            = module.edge.user_arn
@@ -41,6 +42,7 @@ module "secondary" {
   account_id                    = var.account_id
   name_prefix                   = var.name_prefix
   profile_path                  = var.profile_path
+  public_host                   = var.public_host
   package_path                  = var.package_path
   package_hash                  = var.package_hash
   edge_principal_arn            = module.edge.user_arn

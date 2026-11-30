@@ -20,7 +20,9 @@ mocked provider (no credentials): `tofu -chdir=<dir> init -backend=false && tofu
 
 Parameters live at `/<name_prefix>/<app_id>/<key-type>/<kid>`. Each function's
 role may read, and decrypt through SSM, only the types listed for it, and is
-told them in `RELAY_KEY_TYPES` (names only):
+told them in `RELAY_KEY_TYPES` (names only; the other variables of a function are `RELAY_ADDR`,
+`RELAY_PUBLIC_HOST` (input `public_host`), `RELAY_PROFILE_PATH`, `RELAY_KEY_SOURCE=ssm`,
+`RELAY_KEY_SSM_PATH` and `RELAY_FUNCTION`, all read by `cmd/relay`, plus the Lambda Web Adapter's own):
 
 | Key type | `register` | `push` |
 | --- | --- | --- |

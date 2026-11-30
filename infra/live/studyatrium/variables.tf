@@ -34,6 +34,11 @@ variable "profile_path" {
   type        = string
 }
 
+variable "public_host" {
+  description = "The public host name servers sign: the name of the edge in front of the functions, lower case, without the default port. Supplied through the GitHub environment variable TF_VAR_public_host."
+  type        = string
+}
+
 variable "package_path" {
   description = "Path of the prebuilt deployment zip. This configuration does not build."
   type        = string

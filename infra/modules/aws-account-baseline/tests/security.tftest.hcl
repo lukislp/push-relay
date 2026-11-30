@@ -232,8 +232,8 @@ run "execution_boundary_has_no_action_outside_the_documented_maximum" {
   assert {
     condition = toset(flatten([
       for s in jsondecode(aws_iam_policy.exec_boundary.policy).Statement : flatten([s.Action]) if s.Effect == "Allow"
-    ])) == toset(["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath", "kms:Decrypt"])
-    error_message = "The execution boundary may allow only the three SSM reads and kms:Decrypt."
+    ])) == toset(["ssm:GetParametersByPath", "kms:Decrypt"])
+    error_message = "The execution boundary may allow only ssm:GetParametersByPath (the one call of the key source) and kms:Decrypt."
   }
   assert {
     condition = anytrue([
