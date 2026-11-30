@@ -97,14 +97,15 @@ func rejected(reason string) map[string]any { return result("rejected", "reason"
 // generate returns every vector file by its path below the vectors directory.
 func generate() map[string][]byte {
 	return map[string][]byte{
-		"keys.json":         marshal(genKeys()),
-		"signature.json":    marshal(genSignature()),
-		"challenge.json":    marshal(genChallenge()),
-		"ticket.json":       marshal(genTicket()),
-		"device_ref.json":   marshal(genDeviceRef()),
-		"registration.json": marshal(genRegistration()),
-		"envelope.json":     marshal(genEnvelope()),
-		"content.json":      marshal(genContent()),
+		"keys.json":             marshal(genKeys()),
+		"signature.json":        marshal(genSignature()),
+		"challenge.json":        marshal(genChallenge()),
+		"ticket.json":           marshal(genTicket()),
+		"device_ref.json":       marshal(genDeviceRef()),
+		"registration.json":     marshal(genRegistration()),
+		"register_request.json": marshal(genRegisterRequest()),
+		"envelope.json":         marshal(genEnvelope()),
+		"content.json":          marshal(genContent()),
 	}
 }
 
