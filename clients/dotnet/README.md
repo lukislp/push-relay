@@ -87,6 +87,21 @@ SendReport report = await sender.SendAsync(client.CreateBackground(ticket, new D
 // report.Outcome, report.Action, report.Attempts
 ```
 
+Two details of the contract that the library follows for you:
+
+- **The answer is read by status and body** (contract 7.3). A `429` with a valid `rate_limited` body and a
+  `503` with a valid `unavailable` body are those results, so an alert the edge worker provably did not hand
+  on can be retried; every other status, and a `429` or `503` with another body, is `NoAnswer`. The
+  `Retry-After` header is never read: the body's `retry_after` is the only one. An answer is at most 4096 bytes.
+- **`clock_skew`** is never retried by the default send. `client.SendWithClockCorrectionAsync(request)` sends
+  once more, with `ts` corrected from the answer's `relay_time` plus the time waited (same id, same ciphertext,
+  a new signature), for this one retry only: nothing is stored. A `relay_time` more than 24 hours from the local
+  clock is ignored (`ServerAction.DoNotRetryRelayTimeIgnored`), and a second `clock_skew` is final.
+  `RetryingSender` does the same inside its retries.
+
+The signed host is the transport's authority in lower case and without port 443 (`push.example.org`,
+`push.example.org:8443`); `RelayClient.Sign` refuses a custom transport whose `Host` is written differently.
+
 The same flow is compiled and run in `tests/PushRelay.Client.Tests/UsageExampleTests.cs`.
 
 Live Activities: `client.CreateLiveActivity(ticket, LiveActivityPush.Update(token, stateJson, staleAt, dismissAt, alert), delivery)`,

@@ -33,6 +33,10 @@ internal static class ResultParser
         ["bad_token"] = RejectReason.BadToken,
         ["bad_server_id"] = RejectReason.BadServerId,
         ["bad_ticket"] = RejectReason.BadTicket,
+        ["bad_challenge"] = RejectReason.BadChallenge,
+        ["challenge_expired"] = RejectReason.ChallengeExpired,
+        ["bad_attestation"] = RejectReason.BadAttestation,
+        ["bad_assertion"] = RejectReason.BadAssertion,
     };
 
     public static bool TryParse(ReadOnlySpan<byte> json, out PushOutcome outcome)

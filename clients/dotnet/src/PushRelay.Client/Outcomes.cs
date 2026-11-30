@@ -1,6 +1,10 @@
 namespace PushRelay.Client;
 
-/// <summary>The fixed vocabulary of <c>reason</c> (README section 7.1).</summary>
+/// <summary>
+/// The fixed vocabulary of <c>reason</c> (README section 7.1). The last four are the reasons of a
+/// registration; the relay does not give them to a push, but section 7.3 has a client read a
+/// <c>rejected</c> with any reason of the table, and one outside the table is no answer.
+/// </summary>
 public enum RejectReason
 {
 #pragma warning disable CS1591 // Members are the wire names of README section 7.1.
@@ -24,6 +28,10 @@ public enum RejectReason
     BadToken,
     BadServerId,
     BadTicket,
+    BadChallenge,
+    ChallengeExpired,
+    BadAttestation,
+    BadAssertion,
 #pragma warning restore CS1591
 }
 
@@ -33,7 +41,10 @@ public enum NoAnswerCause
     /// <summary>The transport got no answer (connection, timeout, TLS).</summary>
     TransportFailure,
 
-    /// <summary>The HTTP status was not 200 (README section 7.2: "any status other than 200").</summary>
+    /// <summary>
+    /// The HTTP status was not 200 and not a typed <c>429</c> or <c>503</c> of README section 7.3, rule 2
+    /// (a <c>429</c> or <c>503</c> with another body, or none, is this case).
+    /// </summary>
     HttpStatus,
 
     /// <summary>Status 200, but the body is not a valid result under the contract's strict rules.</summary>
@@ -122,6 +133,15 @@ public abstract record ServerAction
     /// <summary><c>clock_skew</c>: fix the clock (or sign with the relay time as the reference) and retry once.</summary>
     /// <param name="RelayTime">The relay's clock, Unix seconds.</param>
     public sealed record FixClockAndRetryOnce(long RelayTime) : ServerAction;
+
+    /// <summary>
+    /// <c>clock_skew</c> whose <c>relay_time</c> is more than 24 hours from the local clock (README section 7,
+    /// "Using relay_time"): the time is ignored and the answer is handled like <c>rejected</c>. No correction,
+    /// no retry; the server's clock or the answer is wrong. Only <see cref="RelayClient.SendWithClockCorrectionAsync"/>
+    /// and <see cref="RetryingSender"/> produce it, because only they know the local time.
+    /// </summary>
+    /// <param name="RelayTime">The relay time that was ignored, Unix seconds.</param>
+    public sealed record DoNotRetryRelayTimeIgnored(long RelayTime) : ServerAction;
 
     /// <summary><c>rate_limited</c>: retry no earlier than that many seconds after the answer.</summary>
     /// <param name="Seconds">Seconds to wait.</param>

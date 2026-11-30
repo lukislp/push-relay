@@ -20,7 +20,20 @@ internal static class Limits
     public const long MaxSafeInteger = 9007199254740992; // 2^53
     public const long StaleWindowPast = 86400;
     public const long StaleWindowFuture = 2592000;
-    public const int MaxEmbeddedJsonDepth = 12;
+    /// <summary>The deepest level at which a value may stand in a document; the top-level object is level 0 (section 1, rule 6).</summary>
+    public const int MaxJsonLevel = 16;
+
+    /// <summary>
+    /// The deepest level inside a <c>state</c> or <c>attributes</c> object, counted from that object (level 0).
+    /// The object sits at level 2 of the envelope (<c>body</c> is level 1), so it may go 14 levels further (section 6.3).
+    /// </summary>
+    public const int MaxEmbeddedJsonDepth = MaxJsonLevel - 2;
+
+    /// <summary>The default port of https: it is never part of the signed host (section 6.1).</summary>
+    public const int DefaultHttpsPort = 443;
+
+    /// <summary>A <c>relay_time</c> further than this from the local clock is ignored (section 7, "Using relay_time").</summary>
+    public const long MaxRelayTimeDeviationSeconds = 86400;
     public const int MaxAlertArgs = 8;
     public const int MaxResponseBytes = 4096;
 }

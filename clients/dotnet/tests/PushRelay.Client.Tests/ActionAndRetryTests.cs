@@ -59,7 +59,11 @@ public class ServerActionMappingTests
     {
         Type[] actions = typeof(ServerAction).GetNestedTypes().Where(t => t.IsSubclassOf(typeof(ServerAction))).ToArray();
         HashSet<Type> produced = Table().Select(row => ((ServerAction)row[2]).GetType()).ToHashSet();
-        Assert.Equal(actions.Length, produced.Count);
+
+        // DoNotRetryRelayTimeIgnored needs the local clock, so only the clock-aware senders produce it
+        // (tests: ClockCorrectionTests); the pure function never does.
+        Assert.Equal(actions.Length - 1, produced.Count);
+        Assert.DoesNotContain(typeof(ServerAction.DoNotRetryRelayTimeIgnored), produced);
     }
 
     [Fact]

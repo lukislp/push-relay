@@ -69,4 +69,17 @@ internal static class Syntax
         return s is { Length: >= 1 and <= 255 }
             && s.All(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '.' or '-' or ':' or '[' or ']');
     }
+
+    /// <summary>
+    /// The form the relay verifies (README section 6.1): the characters of <see cref="IsHost"/>, in lower
+    /// case, and without a port when the port is 443, the default of https. A port that is not the default
+    /// stays part of the host.
+    /// </summary>
+    public static bool IsCanonicalHost(string? s)
+    {
+        return IsHost(s)
+            && !s!.Any(c => c is >= 'A' and <= 'Z')
+            && !s!.EndsWith(":" + Limits.DefaultHttpsPort.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            && !s!.EndsWith(':');
+    }
 }

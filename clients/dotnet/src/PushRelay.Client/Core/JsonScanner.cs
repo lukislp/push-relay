@@ -22,9 +22,18 @@ internal enum ScanStatus
 /// </summary>
 internal static class JsonScanner
 {
+    /// <param name="json">The document.</param>
+    /// <param name="maxLevel">
+    /// The deepest level at which a value (scalar or container) may stand; the top-level object is level 0.
+    /// With 16 a value at level 16 is accepted and one at level 17 is <see cref="ScanStatus.Malformed"/>,
+    /// exactly as the relay counts (README section 1, rule 6). An empty container at the limit is a value
+    /// at that level; a container with a member at the limit would hold a value one level deeper.
+    /// </param>
+    /// <param name="allowNull">Whether <c>null</c> is accepted (never in anything the library writes or reads).</param>
+    /// <param name="compactOutput">Receives the compact copy when given.</param>
     public static ScanStatus Scan(
         ReadOnlySpan<byte> json,
-        int maxDepth,
+        int maxLevel,
         bool allowNull,
         IBufferWriter<byte>? compactOutput = null)
     {
@@ -39,12 +48,14 @@ internal static class JsonScanner
         {
             CommentHandling = JsonCommentHandling.Disallow,
             AllowTrailingCommas = false,
-            MaxDepth = maxDepth,
+            // A container at level maxLevel + 1 would be one level too deep; the reader's depth of a
+            // container at level L is L + 1. Scalars inside a container at the limit are checked in ScanCore.
+            MaxDepth = maxLevel + 1,
         };
 
         try
         {
-            return ScanCore(json, options, allowNull, compactOutput);
+            return ScanCore(json, options, maxLevel, allowNull, compactOutput);
         }
         catch (JsonException)
         {
@@ -59,6 +70,7 @@ internal static class JsonScanner
     private static ScanStatus ScanCore(
         ReadOnlySpan<byte> json,
         JsonReaderOptions options,
+        int maxLevel,
         bool allowNull,
         IBufferWriter<byte>? output)
     {
@@ -83,6 +95,12 @@ internal static class JsonScanner
 
             bool isValue = token is JsonTokenType.StartObject or JsonTokenType.StartArray or JsonTokenType.String
                 or JsonTokenType.Number or JsonTokenType.True or JsonTokenType.False or JsonTokenType.Null;
+
+            // For a value token CurrentDepth is its level (the top-level object is 0).
+            if (isValue && reader.CurrentDepth > maxLevel)
+            {
+                return ScanStatus.Malformed;
+            }
 
             if (isValue && !afterName && needComma.Count > 0 && needComma.Peek())
             {

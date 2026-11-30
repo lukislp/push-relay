@@ -114,6 +114,13 @@ public sealed class RelayClient
             throw new InvalidOperationException("The transport's host has an invalid syntax.");
         }
 
+        if (!Syntax.IsCanonicalHost(host))
+        {
+            // The relay verifies against its configured host in lower case and without the default port
+            // (README section 6.1); a signature over another spelling would never verify.
+            throw new InvalidOperationException("The transport's host must be written in lower case and without the default https port 443 (for example push.example.org, push.example.org:8443).");
+        }
+
         byte[] body = EnvelopeSerializer.Serialize(_appId, request, _identity.PublicKeyBase64Url, ts);
         byte[] signature = _identity.Sign(EnvelopeSerializer.SignatureInput(host, body));
         return new SignedEnvelope(host, body, Base64Url.Encode(signature), request.Type, request.Id, ts);
@@ -126,8 +133,10 @@ public sealed class RelayClient
     }
 
     /// <summary>
-    /// Sends the signed bytes and interprets the answer. HTTP 200 with a valid typed result is that
-    /// result; everything else is <see cref="PushOutcome.NoAnswer"/> (README section 7.2). Exceptions from
+    /// Sends the signed bytes and interprets the answer by README section 7.3: HTTP 200 with a valid typed
+    /// result, a 429 with a valid <c>rate_limited</c> body and a 503 with a valid <c>unavailable</c> body are
+    /// that result (the body decides, never the <c>Retry-After</c> header); everything else, a 429 or 503
+    /// with another body included, is <see cref="PushOutcome.NoAnswer"/>. Exceptions from
     /// the transport become <c>NoAnswer</c>; only cancellation by the caller is thrown.
     /// </summary>
     public async Task<PushOutcome> SendAsync(SignedEnvelope envelope, CancellationToken cancellationToken = default)
@@ -158,19 +167,66 @@ public sealed class RelayClient
             return new PushOutcome.NoAnswer(NoAnswerCause.Redirected, response.Status);
         }
 
-        if (response.Status != 200)
+        // README 7.3, rule 2: only a 429 and a 503 may carry a typed result; every other status is no answer.
+        if (response.Status is not (200 or 429 or 503))
         {
             return new PushOutcome.NoAnswer(NoAnswerCause.HttpStatus, response.Status);
         }
 
+        bool typedEdgeStatus = response.Status != 200;
         if (response.BodyTruncated || response.Body.Length > Limits.MaxResponseBytes)
         {
-            return new PushOutcome.NoAnswer(NoAnswerCause.ResponseTooLarge, response.Status);
+            return new PushOutcome.NoAnswer(typedEdgeStatus ? NoAnswerCause.HttpStatus : NoAnswerCause.ResponseTooLarge, response.Status);
         }
 
-        return ResultParser.TryParse(response.Body.Span, out PushOutcome outcome)
-            ? outcome
-            : new PushOutcome.NoAnswer(NoAnswerCause.InvalidResponse, response.Status);
+        if (!ResultParser.TryParse(response.Body.Span, out PushOutcome outcome))
+        {
+            return new PushOutcome.NoAnswer(typedEdgeStatus ? NoAnswerCause.HttpStatus : NoAnswerCause.InvalidResponse, response.Status);
+        }
+
+        // The body decides, never a header: a Retry-After header is not read at all, so it cannot override
+        // the retry_after of the body. A 429 reads as rate_limited and a 503 as unavailable, nothing else.
+        bool kindMatchesStatus = response.Status switch
+        {
+            429 => outcome is PushOutcome.RateLimited,
+            503 => outcome is PushOutcome.Unavailable,
+            _ => true,
+        };
+        return kindMatchesStatus ? outcome : new PushOutcome.NoAnswer(NoAnswerCause.HttpStatus, response.Status);
+    }
+
+    /// <summary>
+    /// Sends the request and, when the relay answers <c>clock_skew</c>, sends it once more with <c>ts</c>
+    /// corrected from the answer (README section 7, "Using relay_time"). This is the one correction the
+    /// contract allows, and nothing else retries: the default <see cref="SendAsync(PushRequest, CancellationToken)"/>
+    /// never does.
+    /// </summary>
+    /// <remarks>
+    /// The second request has the same <c>id</c> and the same ciphertext and a new signature, with
+    /// <c>ts = relay_time + the time waited</c> (local seconds between the answer and the signing). The
+    /// correction is not stored: it applies to this one retry and to no other request. A
+    /// <c>relay_time</c> more than 24 hours from the local clock is ignored: no retry, and the action is
+    /// <see cref="ServerAction.DoNotRetryRelayTimeIgnored"/>. A second <c>clock_skew</c> is final.
+    /// </remarks>
+    /// <returns>The last answer, the action for it and the number of sends (1 or 2).</returns>
+    public async Task<SendReport> SendWithClockCorrectionAsync(PushRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        PushOutcome first = await SendAsync(Sign(request), cancellationToken).ConfigureAwait(false);
+        if (first is not PushOutcome.ClockSkew skew)
+        {
+            return new SendReport(first, ServerActions.For(first, request.Type), 1);
+        }
+
+        long answeredAt = _clock.UnixSeconds();
+        if (!ClockCorrection.IsUsable(skew.RelayTime, answeredAt))
+        {
+            return new SendReport(first, new ServerAction.DoNotRetryRelayTimeIgnored(skew.RelayTime), 1);
+        }
+
+        long corrected = ClockCorrection.CorrectedTimestamp(skew.RelayTime, answeredAt, _clock.UnixSeconds());
+        PushOutcome second = await SendAsync(Sign(request, corrected), cancellationToken).ConfigureAwait(false);
+        return new SendReport(second, ServerActions.For(second, request.Type), 2);
     }
 
     private string NewId()
