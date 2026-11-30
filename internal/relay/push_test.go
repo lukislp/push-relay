@@ -6,10 +6,13 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/lukislp/push-relay/internal/core"
+	"github.com/lukislp/push-relay/internal/ports"
 )
 
 type pushFixture struct {
@@ -73,16 +76,62 @@ func TestPushHandsTheValidatedPushToTheGatewayOfItsPlatform(t *testing.T) {
 }
 
 func TestPushRelaysTheVerdictsAGatewayMayGive(t *testing.T) {
-	for _, res := range []core.Result{
-		core.Accepted(), core.TokenInvalid(), core.RateLimited(90 * time.Second),
+	results := []core.Result{
+		core.Accepted(), core.TokenInvalid(), core.RateLimited(90 * time.Second), core.RateLimited(0),
 		core.Unavailable(false), core.Unavailable(true),
-		core.Rejected(core.ReasonTooLarge), core.Rejected(core.ReasonBadBody),
-	} {
+	}
+	for _, reason := range ports.GatewayRefusals() {
+		results = append(results, core.Rejected(reason))
+	}
+	for _, res := range results {
 		t.Run(res.String(), func(t *testing.T) {
 			f := newPushFixture(t)
 			f.gw.res = res
 			wantResult(t, f.run(f.alert()), res)
 		})
+	}
+}
+
+// TestAGatewayRefusalIsPassedOnAsNotDelivered pins the meaning of a gateway's rejected
+// answer: the server sees the reason and is told nothing is on its way, never the
+// unavailable / handed_off true that means "may be delivered".
+func TestAGatewayRefusalIsPassedOnAsNotDelivered(t *testing.T) {
+	for _, reason := range ports.GatewayRefusals() {
+		f := newPushFixture(t)
+		f.gw.res = core.Rejected(reason)
+		got := f.run(f.alert())
+		if got.Code != core.ResultRejected || got.Reason != reason {
+			t.Errorf("gateway refusal %q reached the server as %s", reason, got)
+		}
+	}
+}
+
+// TestNoVerdictOfTheCoreOrOfARegistrationIsAGatewayRefusal keeps the list honest in the
+// other direction: every reason that belongs to the verification of a ticket, a
+// signature, a registration or an envelope's structure is outside it.
+func TestNoVerdictOfTheCoreOrOfARegistrationIsAGatewayRefusal(t *testing.T) {
+	outside := []core.Reason{
+		core.ReasonDuplicateKey, core.ReasonUnknownField, core.ReasonBadPublicKey, core.ReasonBadSignature,
+		core.ReasonUnsupportedVersion, core.ReasonAppMismatch, core.ReasonBadServerID, core.ReasonBadTicket,
+		core.ReasonBadChallenge, core.ReasonChallengeExpired, core.ReasonBadAttestation, core.ReasonBadAssertion, "",
+	}
+	listed := ports.GatewayRefusals()
+	for _, reason := range outside {
+		if slices.Contains(listed, reason) {
+			t.Errorf("reason %q is on the gateway list", reason)
+		}
+		f := newPushFixture(t)
+		f.gw.res = core.Rejected(reason)
+		wantResult(t, f.run(f.alert()), core.Unavailable(true))
+	}
+	src, err := os.ReadFile("../core/result.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := bytes.Count(src, []byte(" Reason = \""))
+	if len(listed)+len(outside)-1 != declared { // "" is not one of the core's reasons
+		t.Errorf("%d listed and %d outside reasons do not add up to the %d reasons of the core: sort a new reason into one of the two lists",
+			len(listed), len(outside)-1, declared)
 	}
 }
 

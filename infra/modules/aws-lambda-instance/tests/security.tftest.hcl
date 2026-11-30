@@ -14,6 +14,7 @@ variables {
   region                        = "eu-central-1"
   account_id                    = "123456789012"
   profile_path                  = "profiles/example.json"
+  public_host                   = "push.example.invalid"
   package_path                  = "relay.zip"
   package_hash                  = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
   edge_principal_arn            = "arn:aws:iam::123456789012:user/push-relay-example-edge"
@@ -269,7 +270,7 @@ run "environment_carries_names_not_values" {
       for f in aws_lambda_function.this :
       toset(keys(one(f.environment).variables)) == toset([
         "AWS_LAMBDA_EXEC_WRAPPER", "AWS_LWA_PORT", "AWS_LWA_READINESS_CHECK_PATH",
-        "RELAY_PROFILE_PATH", "RELAY_KEY_SSM_PATH", "RELAY_FUNCTION", "RELAY_KEY_TYPES",
+        "RELAY_ADDR", "RELAY_PUBLIC_HOST", "RELAY_PROFILE_PATH", "RELAY_KEY_SOURCE", "RELAY_KEY_SSM_PATH", "RELAY_FUNCTION", "RELAY_KEY_TYPES",
       ])
     ])
     error_message = "The environment must hold exactly the known name/location variables; a new variable needs a deliberate test change."
@@ -330,5 +331,92 @@ run "alarm_periods_stay_inside_cloudwatch_limits" {
       a.period * a.evaluation_periods <= 604800 && (a.period >= 3600 || a.period * a.evaluation_periods <= 86400) && (a.period % 60 == 0)
     ])
     error_message = "Period times evaluation periods must be at most 7 days (1 day below a one-hour period) and a multiple of 60 s."
+  }
+}
+
+run "environment_has_what_the_binary_requires" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for f in aws_lambda_function.this :
+      one(f.environment).variables["RELAY_PUBLIC_HOST"] == "push.example.invalid"
+      && one(f.environment).variables["RELAY_KEY_SOURCE"] == "ssm"
+      && one(f.environment).variables["RELAY_PROFILE_PATH"] == "profiles/example.json"
+    ])
+    error_message = "cmd/relay requires RELAY_PUBLIC_HOST, RELAY_PROFILE_PATH and RELAY_KEY_SOURCE; the cloud key source is the only one a function may use."
+  }
+  assert {
+    condition = alltrue([
+      for f in aws_lambda_function.this :
+      one(f.environment).variables["AWS_LWA_PORT"] == "8080" && one(f.environment).variables["RELAY_ADDR"] == ":8080"
+    ])
+    error_message = "The port the Lambda Web Adapter forwards to and the address the binary listens on must be one value."
+  }
+  assert {
+    condition = alltrue([
+      for f in aws_lambda_function.this : alltrue([
+        for k in keys(one(f.environment).variables) : startswith(k, "RELAY_") || startswith(k, "AWS_LWA_") || k == "AWS_LAMBDA_EXEC_WRAPPER"
+      ])
+    ])
+    error_message = "Every variable carries the prefix RELAY_ (the binary) or is one of the adapter's."
+  }
+}
+
+run "execution_roles_may_only_call_get_parameters_by_path" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for p in aws_iam_role_policy.exec : alltrue([
+        for s in jsondecode(p.policy).Statement :
+        toset(flatten([s.Action])) == toset(["ssm:GetParametersByPath"])
+        if s.Effect == "Allow" && anytrue([for a in flatten([s.Action]) : startswith(a, "ssm:")])
+      ])
+    ])
+    error_message = "The key source makes one call; the role may allow ssm:GetParametersByPath and no other SSM action."
+  }
+}
+
+run "a_public_host_that_servers_cannot_sign_is_rejected" {
+  command = plan
+
+  variables {
+    public_host = "Push.Example.Org"
+  }
+
+  expect_failures = [var.public_host]
+}
+
+run "the_default_port_in_the_public_host_is_rejected" {
+  command = plan
+
+  variables {
+    public_host = "push.example.org:443"
+  }
+
+  expect_failures = [var.public_host]
+}
+
+run "a_host_with_a_path_or_scheme_is_rejected" {
+  command = plan
+
+  variables {
+    public_host = "https://push.example.org/"
+  }
+
+  expect_failures = [var.public_host]
+}
+
+run "a_host_with_a_non_default_port_is_accepted" {
+  command = plan
+
+  variables {
+    public_host = "push.example.org:8443"
+  }
+
+  assert {
+    condition     = alltrue([for f in aws_lambda_function.this : one(f.environment).variables["RELAY_PUBLIC_HOST"] == "push.example.org:8443"])
+    error_message = "A port that is not the default is part of the signed host."
   }
 }

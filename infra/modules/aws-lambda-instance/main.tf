@@ -19,11 +19,22 @@ locals {
   ssm_arn_prefix = "arn:aws:ssm:${var.region}:${var.account_id}:parameter${local.ssm_path}"
 
   # Environment carries names and locations, never values (ADR section 4).
+  # The port the Lambda Web Adapter forwards to and the address the binary listens on are one value.
+  listen_port = "8080"
+
+  # Every RELAY_* name is read by cmd/relay (cmd/relay/config.go); AWS_* names are the adapter's.
+  # The adapter documentation for zip packages (https://github.com/awslabs/aws-lambda-web-adapter,
+  # section "Zip Packages"): attach the layer, set AWS_LAMBDA_EXEC_WRAPPER to /opt/bootstrap, set the
+  # handler to the start-up executable; AWS_LWA_PORT is the traffic port and
+  # AWS_LWA_READINESS_CHECK_PATH the readiness path.
   environment = {
     AWS_LAMBDA_EXEC_WRAPPER      = "/opt/bootstrap"
-    AWS_LWA_PORT                 = "8080"
+    AWS_LWA_PORT                 = local.listen_port
     AWS_LWA_READINESS_CHECK_PATH = "/healthz"
+    RELAY_ADDR                   = ":${local.listen_port}"
+    RELAY_PUBLIC_HOST            = var.public_host
     RELAY_PROFILE_PATH           = var.profile_path
+    RELAY_KEY_SOURCE             = "ssm"
     RELAY_KEY_SSM_PATH           = local.ssm_path
   }
 
@@ -62,7 +73,10 @@ resource "aws_iam_role_policy" "exec" {
       {
         Sid    = "ReadOwnKeyTypesOnly"
         Effect = "Allow"
-        Action = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
+        # The key source makes one call, GetParametersByPath per key type (docs/adapters/ssmkeys.md).
+        # Both resource forms stay until a real run shows which ARN IAM evaluates for a path without a
+        # trailing slash (unverified).
+        Action = ["ssm:GetParametersByPath"]
         Resource = flatten([
           for t in each.value.key_types : [
             "${local.ssm_arn_prefix}/${t}",

@@ -11,15 +11,16 @@ variable and the defect, never a value.
 
 | Variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `RELAY_PUBLIC_HOST` | yes | | The host name servers sign (README of the contract, section 6.1): the public name of this instance, with a port if one is part of it. The relay verifies every envelope against this value and never against a request header. |
+| `RELAY_PUBLIC_HOST` | yes | | The host name servers sign (README of the contract, section 6.1): the public name of this instance, lower case, written as in the URL servers send to, without a port when it is the default one of https (`:443` is refused at start). The relay verifies every envelope against this value and never against a request header. |
 | `RELAY_PROFILE_PATH` | yes | | The app profile (`contract/relay.v1/example-profile.json` is an example). |
-| `RELAY_KEY_SOURCE` | yes | | `env` or `file`. The value `ssm` is reserved for the cloud key source, which is not part of this build and is refused with a clear message. |
+| `RELAY_KEY_SOURCE` | yes | | `env`, `file` or `ssm`. The cloud source (`ssm`) is built only when named here; nothing selects it implicitly. |
 | `RELAY_KEY_FILE_ROOT` | with `file` | | The key directory, see below. |
-| `RELAY_KEY_SSM_PATH` | with `ssm` | | Set by `infra/modules/aws-lambda-instance`; unused in this build. |
+| `RELAY_KEY_SSM_PATH` | with `ssm` | | The parameter path of the instance's keys, for example `/push-relay/studyatrium`. Set by `infra/modules/aws-lambda-instance`. |
+| `AWS_REGION` | with `ssm` | | The region of the parameters. Set by the Lambda runtime. The credentials come from the runtime's `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, read on every request. |
 | `RELAY_KEY_REFRESH` | no | `10m` | How long a loaded key ring is used before the source is asked again, between `10s` and `24h`. A rotation is picked up at the next refresh, without a restart. |
-| `RELAY_KEY_TYPES` | no | | Names of the key types the function may read (set by the infrastructure). When set, it must list every type the function needs; otherwise startup fails. |
+| `RELAY_KEY_TYPES` | with `ssm` | | Names of the key types the function may read (set by the infrastructure). With `ssm` it is the allow-list of the cloud source and is required: it must list every type the function needs (the three rings of its route group, and with a push gateway one provider key type per environment of the profile), otherwise startup fails. With the other sources it is checked when set. |
 | `RELAY_FUNCTION` | no | `all` | The route group served: `register` (challenge, register, apps, healthz), `push` (push, healthz) or `all`. Production runs two functions from one binary. |
-| `PUSH_RELAY_ADDR` | no | `:8080` | The listen address. |
+| `RELAY_ADDR` | no | `:8080` | The listen address. (Called `PUSH_RELAY_ADDR` before the cloud function existed; every variable now carries the prefix `RELAY_`, and the infrastructure module sets this one to the port of the Lambda Web Adapter.) |
 
 ## Key types and key encodings
 
@@ -31,7 +32,7 @@ The type names are those of [aws-setup.md](aws-setup.md), section 4:
 | `ticket` | `register`, `push` | 32 bytes |
 | `challenge` | `register` | 32 bytes |
 | `device-ref` | `register` | 32 bytes |
-| `apns-production`, `apns-development` | the push gateway (a later change) | the provider's key file, verbatim |
+| `apns-production`, `apns-development` | the push gateway, one per environment of the profile, asked for on first use and at renewal | the provider's key file, verbatim; the key id of the provider is the `kid` |
 
 A 32-byte key is written as standard base64 with padding, 44 characters, which is what
 `openssl rand -base64 32` prints. A key file may end with one line feed; nothing else
@@ -86,13 +87,49 @@ docker run --rm -p 8080:8080 \
   push-relay
 ```
 
-## What this build does and does not do
+## What each route group contains
 
-It serves `POST /v1/challenge`, `GET /v1/apps/{app_id}` and `GET /healthz`. `POST /v1/register`
-and `POST /v1/push` run the whole of their checks (wrapper, challenge, registration, ticket,
-signature, envelope) and then answer `unavailable` with `handed_off: false`, because no
-attestation verifier and no push gateway is compiled in. They never issue a ticket and never
-claim a delivery.
+| `RELAY_FUNCTION` | Routes | Adapters it builds | Keys it asks for |
+| --- | --- | --- | --- |
+| `register` | challenge, register, apps, healthz | the attestation verifier of each platform in the profile | `challenge`, `ticket`, `device-ref` |
+| `push` | push, healthz | the push gateway of each platform in the profile | `ticket`, `apns-production`, `apns-development` (the environments of the profile) |
+| `all` (local runs) | every route | both | all of the above |
+
+A register function never builds a gateway (a profile whose delivery settings the gateway would refuse
+still starts as `register`) and never asks for a provider key; a push function never builds a verifier and
+never asks for the challenge or device reference key. `GET /healthz` of a push function also asks the gateway
+whether it can sign for the provider (it reads its provider keys and signs a token, and calls nothing), so a
+push function without its provider key reports `unavailable`.
+
+## The profile and the delivery settings
+
+The profile's platform entry may carry `delivery_settings`, a flat map the core does not read and the
+gateway interprets (names in [../adapters/apns.md](../adapters/apns.md)). A name the gateway does not know,
+or a setting it needs and does not find, stops a push function at start with one error listing every problem.
+The profile of the first app is described in [../../profiles/README.md](../../profiles/README.md).
+
+## Starting each function locally
+
+With the file source and throwaway keys (the profile is the example one; the provider keys are your own
+test keys, for example a P-256 key in PKCS#8 PEM named by a ten-character key id):
+
+```sh
+export RELAY_PUBLIC_HOST=push.example.test RELAY_PROFILE_PATH=contract/relay.v1/example-profile.json
+export RELAY_KEY_SOURCE=file RELAY_KEY_FILE_ROOT=./keys   # keys/<type>/<kid>, see above
+RELAY_FUNCTION=register RELAY_ADDR=127.0.0.1:8081 go run ./cmd/relay &
+RELAY_FUNCTION=push     RELAY_ADDR=127.0.0.1:8082 go run ./cmd/relay &
+curl -s http://127.0.0.1:8081/healthz        # {"status":"ok"}
+curl -s -X POST -H 'Content-Type: application/json' http://127.0.0.1:8081/v1/challenge
+curl -s http://127.0.0.1:8082/healthz        # ok when keys/apns-production and keys/apns-development hold a provider key
+```
+
+## The cloud function
+
+In the cloud each function runs the same binary behind the Lambda Web Adapter: the layer is attached,
+`AWS_LAMBDA_EXEC_WRAPPER=/opt/bootstrap`, the handler is the executable `bootstrap`, the adapter forwards
+to `AWS_LWA_PORT` (8080, equal to `RELAY_ADDR` of the function) and treats `GET /healthz` as the readiness
+check ([adapter documentation, "Zip Packages"](https://github.com/awslabs/aws-lambda-web-adapter)). The
+package is built by `infra/scripts/build-package.sh`; see [aws-setup.md](aws-setup.md), section 5.
 
 ## Logging
 

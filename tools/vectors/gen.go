@@ -220,6 +220,8 @@ func genSignature() any {
 		good("signature_with_padding", "The signature with base64 padding characters, which the contract forbids.", sigCase{Body: body, Signature: b64e(sig) + "==", Result: bad("bad_signature")}),
 		good("signature_with_newline", "The signature with an embedded line feed, which some base64 decoders skip silently.", sigCase{Body: body, Signature: b64e(sig)[:40] + "\n" + b64e(sig)[40:], Result: bad("bad_signature")}),
 		good("signature_standard_alphabet", "86 characters of '+', which belong to the standard base64 alphabet, not to base64url.", sigCase{Body: body, Signature: strings.Repeat("+", 86), Result: bad("bad_signature")}),
+		good("host_default_port_signed", "The server signed the host with the default port of https ("+testHost+":443) although the URL names no port. The signed host is the authority as written in the URL, lower case, WITHOUT the port when it is the default one of the scheme; the relay verifies against "+testHost+" and the signature does not verify.", sigCase{Body: body, Signature: b64e(ed25519.Sign(serverA, signedMessage(testHost+":443", []byte(body)))), Result: bad("bad_signature")}),
+		good("host_upper_case_signed", "The server signed the host in upper case. The signed host is lower case, as the URL is normalised; the signature does not verify.", sigCase{Body: body, Signature: b64e(ed25519.Sign(serverA, signedMessage(strings.ToUpper(testHost), []byte(body)))), Result: bad("bad_signature")}),
 		good("host_with_newline", "A host that contains the delimiter of the signed message.", sigCase{Host: "push.example.test\nx", Body: body, Signature: b64e(sig), Result: bad("bad_signature")}),
 		good("pub_missing", "No pub member.", sigCase{Body: `{"v":1}`, Signature: b64e(sig), Result: bad("bad_public_key")}),
 		good("pub_wrong_length", "pub is 31 bytes.", sigCase{Body: compact(map[string]any{"pub": b64e(pubA[:31])}), Signature: b64e(sig), Result: bad("bad_public_key")}),
@@ -576,12 +578,18 @@ func genContent() any {
 			hex.EncodeToString(contentAAD(appID, typ, kid)), e}
 	}
 	long := compact(map[string]any{"title": "Long", "body": strings.Repeat("x", 600), "id": envelopeID})
-	maxPlain := compact(map[string]any{"body": strings.Repeat("y", 2560-len(`{"body":""}`))})
+	withID := func(m map[string]any) string { m["id"] = envelopeID; return compact(m) }
+	// The compact plaintext of the longest body that still fits: title absent, id present.
+	maxPlain := withID(map[string]any{"body": strings.Repeat("y", 2560-len(withID(map[string]any{"body": ""})))})
 	cases := []c{
-		mk("short", "A short alert, padded to 256 bytes.", "alert", "c1", compact(map[string]any{"title": "Hello", "body": "World", "id": envelopeID})),
-		mk("unicode", "UTF-8 text; the length counts bytes, not characters.", "alert", "c1", compact(map[string]any{"title": "GrÃ¼ÃŸe â˜€", "body": "MÃ¤her fertig", "id": envelopeID})),
+		mk("short", "A short alert with title, body and the envelope id, padded to 256 bytes.", "alert", "c1", compact(map[string]any{"title": "Hello", "body": "World", "id": envelopeID})),
+		mk("unicode", "UTF-8 text; the length counts bytes, not characters.", "alert", "c1", compact(map[string]any{"title": "Grüße ☀", "body": "Mäher fertig", "id": envelopeID})),
 		mk("over_one_block", "Compact plaintext of 640+ bytes pads to 768.", "alert", "c2", long),
-		mk("maximum", "Compact plaintext of exactly 2560 bytes, the limit.", "alert", "c1", maxPlain),
+		mk("maximum", "Compact plaintext of exactly 2560 bytes, the limit: a body and the id, no title.", "alert", "c1", maxPlain),
+		mk("title_only", "A title without a body is a content.", "alert", "c1", withID(map[string]any{"title": "Only a title"})),
+		mk("body_only", "A body without a title is a content.", "alert", "c1", withID(map[string]any{"body": "Only a body"})),
+		mk("unknown_member_ignored", "A member the contract does not define is ignored by the reader, for forward compatibility.", "alert", "c1",
+			withID(map[string]any{"title": "Hello", "body": "World", "future": map[string]any{"x": 1}})),
 	}
 	type neg struct {
 		Name        string `json:"name"`
@@ -602,22 +610,63 @@ func genContent() any {
 	}
 	// An over-limit plaintext has no ciphertext: an encrypter must refuse it. The input is recorded
 	// so implementers can test that boundary.
-	tooLong := compact(map[string]any{"body": strings.Repeat("z", 2561-len(`{"body":""}`))})
+	tooLong := withID(map[string]any{"body": strings.Repeat("z", 2561-len(withID(map[string]any{"body": ""})))})
+
+	// Plaintexts that authenticate (they are encrypted under the right key and AAD) but that a
+	// reader MUST refuse, because they break the layout or the JSON rules of the contract.
+	type rej struct {
+		Name         string `json:"name"`
+		Description  string `json:"description"`
+		KeyHex       string `json:"key_hex"`
+		App          string `json:"app_id"`
+		Type         string `json:"type"`
+		KID          string `json:"kid"`
+		NonceHex     string `json:"nonce_hex"`
+		Plaintext    string `json:"plaintext_json"`
+		PaddedLength int    `json:"padded_length"`
+		E            string `json:"e"`
+	}
+	reject := func(name, desc, plain string) rej {
+		nonce := derive("content nonce " + name)[:12]
+		e, err := refContentEncrypt(contentKey, nonce, appID, "alert", "c1", []byte(plain))
+		if err != nil {
+			panic(err)
+		}
+		padded, _ := padContent([]byte(plain))
+		return rej{name, desc, hex.EncodeToString(contentKey), appID, "alert", "c1", hex.EncodeToString(nonce), plain, len(padded), e}
+	}
+	readerReject := []rej{
+		reject("reject_no_id", "No id member: the content is not bound to an envelope.", compact(map[string]any{"title": "Hello", "body": "World"})),
+		reject("reject_id_not_a_string", "id is a number.", compact(map[string]any{"title": "Hello", "id": 7})),
+		reject("reject_id_wrong_syntax", "id is a string but not an envelope id (22 characters, b64 of 16 bytes).", compact(map[string]any{"title": "Hello", "id": "not-an-envelope-id"})),
+		reject("reject_neither_title_nor_body", "id alone is no content.", compact(map[string]any{"id": envelopeID})),
+		reject("reject_only_unknown_members", "Unknown members do not make a content.", compact(map[string]any{"id": envelopeID, "future": "x"})),
+		reject("reject_title_not_a_string", "title is a number.", compact(map[string]any{"title": 5, "body": "World", "id": envelopeID})),
+		reject("reject_body_not_a_string", "body is an array.", compact(map[string]any{"title": "Hello", "body": []string{"World"}, "id": envelopeID})),
+		reject("reject_title_null", "null is never accepted for a member.", `{"body":"World","id":"`+envelopeID+`","title":null}`),
+		reject("reject_duplicate_member", "body appears twice; the two readings (first wins, last wins) would show different text.", `{"body":"one","body":"two","id":"`+envelopeID+`"}`),
+	}
 	return struct {
 		Warning     string `json:"warning"`
 		Description string `json:"description"`
+		Layout      string `json:"plaintext_layout"`
 		Padding     string `json:"padding"`
 		Encrypt     []c    `json:"encrypt"`
 		DecryptFail []neg  `json:"decrypt_fail"`
+		ReaderRej   []rej  `json:"reader_reject"`
 		TooLong     string `json:"refuse_plaintext_json"`
 		TooLongLen  int    `json:"refuse_plaintext_bytes"`
 	}{
 		warning,
 		"Content encryption of alert bodies (README, 'Content encryption'). e = b64(nonce(12) || ciphertext || tag(16)); AES-256-GCM; AAD = app_id || 0x00 || type || 0x00 || kid; the plaintext is compact JSON padded with trailing spaces (0x20) to a multiple of 256 bytes, at most 2560. " +
-			"The relay never decrypts; these vectors are for the server and app libraries. A decrypter authenticates, then parses the padded text as JSON: trailing spaces are insignificant whitespace.",
+			"The relay never decrypts; these vectors are for the server and app libraries. A decrypter authenticates, then parses the padded text as JSON: trailing spaces are insignificant whitespace. " +
+			"encrypt: contents a reader accepts. decrypt_fail: ciphertexts that must not authenticate. reader_reject: ciphertexts that authenticate but whose plaintext a reader must refuse.",
+		"A JSON object with the string members title and body (each optional, at least one present) and the string member id (required: the envelope's id, 22 characters of b64). " +
+			"Members it does not define are ignored. The JSON rules of README section 1 apply: no duplicate member at any depth, no null member. The compact object is at most 2560 bytes.",
 		"spaces (0x20) after the closing brace of the compact JSON object",
 		cases,
 		negs,
+		readerReject,
 		tooLong,
 		len(tooLong),
 	}

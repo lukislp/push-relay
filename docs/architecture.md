@@ -33,7 +33,12 @@ Dependencies point inwards only:
   expose the relay (the HTTP server). They may import core, ports, the application layer and any SDK
   they need. No adapter imports another.
 - **`cmd/relay`** is the only place that knows which adapters exist. It reads the configuration,
-  chooses a key source, and registers the gateways and verifiers that are compiled in (none yet).
+  chooses a key source (`env`, `file` or `ssm`) and registers the gateway and the verifier of each
+  platform of the profile, building only what the route group of the process needs: the register
+  routes get the verifier, the push route gets the gateway, and neither builds nor asks for what
+  the other needs (`cmd/relay/wire.go`). The adapters that carry a provider's name (`apns`,
+  `appattest`, `ssmkeys`) are named nowhere else; per-app values reach them through the profile
+  (`platforms.ios.delivery_settings`), which the core carries without reading.
 
 An app-specific need becomes a profile field any app could use, or a new adapter behind an
 existing port. It never becomes a branch in the core or in the application layer.

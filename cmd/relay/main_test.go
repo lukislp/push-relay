@@ -48,7 +48,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 
 func TestLoadConfigReadsEverySetting(t *testing.T) {
 	env := goodEnv()
-	env["PUSH_RELAY_ADDR"] = "127.0.0.1:9000"
+	env["RELAY_ADDR"] = "127.0.0.1:9000"
 	env["RELAY_FUNCTION"] = "push"
 	env["RELAY_KEY_SOURCE"] = "file"
 	env["RELAY_KEY_FILE_ROOT"] = "/keys"
@@ -66,7 +66,7 @@ func TestLoadConfigReadsEverySetting(t *testing.T) {
 
 func TestLoadConfigListsEveryProblemAtOnce(t *testing.T) {
 	_, err := loadConfig(envMap(map[string]string{
-		"PUSH_RELAY_ADDR":   "nonsense",
+		"RELAY_ADDR":        "nonsense",
 		"RELAY_FUNCTION":    "both",
 		"RELAY_KEY_REFRESH": "1s",
 		"RELAY_KEY_SOURCE":  "file",
@@ -75,7 +75,7 @@ func TestLoadConfigListsEveryProblemAtOnce(t *testing.T) {
 		t.Fatal("an invalid configuration was accepted")
 	}
 	for _, want := range []string{
-		"PUSH_RELAY_ADDR", "RELAY_PUBLIC_HOST", "RELAY_FUNCTION", "RELAY_PROFILE_PATH", "RELAY_KEY_FILE_ROOT", "RELAY_KEY_REFRESH",
+		"RELAY_ADDR", "RELAY_PUBLIC_HOST", "RELAY_FUNCTION", "RELAY_PROFILE_PATH", "RELAY_KEY_FILE_ROOT", "RELAY_KEY_REFRESH",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error does not mention %s:\n%v", want, err)
@@ -96,14 +96,17 @@ func TestLoadConfigRefusals(t *testing.T) {
 		{"no key source", func(e map[string]string) { delete(e, "RELAY_KEY_SOURCE") }, "RELAY_KEY_SOURCE"},
 		{"unknown key source", func(e map[string]string) { e["RELAY_KEY_SOURCE"] = "vault" }, "RELAY_KEY_SOURCE"},
 		{"file without root", func(e map[string]string) { e["RELAY_KEY_SOURCE"] = "file" }, "RELAY_KEY_FILE_ROOT"},
-		{"cloud source is not built in", func(e map[string]string) { e["RELAY_KEY_SOURCE"] = "ssm"; e["RELAY_KEY_SSM_PATH"] = "/p/a" }, "not part of this build"},
 		{"cloud source without a path", func(e map[string]string) { e["RELAY_KEY_SOURCE"] = "ssm" }, "RELAY_KEY_SSM_PATH"},
+		{"cloud source without a region", func(e map[string]string) { e["RELAY_KEY_SOURCE"] = "ssm" }, "AWS_REGION"},
+		{"cloud source without an allow-list", func(e map[string]string) { e["RELAY_KEY_SOURCE"] = "ssm" }, "RELAY_KEY_TYPES"},
+		{"host with the default port", func(e map[string]string) { e["RELAY_PUBLIC_HOST"] = "push.example.test:443" }, "RELAY_PUBLIC_HOST"},
+		{"host in upper case", func(e map[string]string) { e["RELAY_PUBLIC_HOST"] = "Push.Example.test" }, "RELAY_PUBLIC_HOST"},
 		{"refresh too short", func(e map[string]string) { e["RELAY_KEY_REFRESH"] = "5s" }, "RELAY_KEY_REFRESH"},
 		{"refresh too long", func(e map[string]string) { e["RELAY_KEY_REFRESH"] = "48h" }, "RELAY_KEY_REFRESH"},
 		{"refresh not a duration", func(e map[string]string) { e["RELAY_KEY_REFRESH"] = "ten minutes" }, "RELAY_KEY_REFRESH"},
 		{"unknown function", func(e map[string]string) { e["RELAY_FUNCTION"] = "admin" }, "RELAY_FUNCTION"},
-		{"address without a port", func(e map[string]string) { e["PUSH_RELAY_ADDR"] = "localhost" }, "PUSH_RELAY_ADDR"},
-		{"address with a bad port", func(e map[string]string) { e["PUSH_RELAY_ADDR"] = ":99999" }, "PUSH_RELAY_ADDR"},
+		{"address without a port", func(e map[string]string) { e["RELAY_ADDR"] = "localhost" }, "RELAY_ADDR"},
+		{"address with a bad port", func(e map[string]string) { e["RELAY_ADDR"] = ":99999" }, "RELAY_ADDR"},
 		{"key types lack what register needs", func(e map[string]string) {
 			e["RELAY_FUNCTION"] = "register"
 			e["RELAY_KEY_TYPES"] = "ticket"
@@ -150,13 +153,17 @@ func TestLoadConfigErrorsNeverQuoteValues(t *testing.T) {
 	}
 }
 
-// keyEnv returns an environment with a full set of env-source keys.
+// keyEnv returns an environment with a full set of env-source keys, the provider keys
+// included.
 func keyEnv() func() []string {
+	pemText := providerKeyPEM()
 	return func() []string {
 		return []string{
 			"RELAY_KEY_TICKET__k1=" + testKey,
 			"RELAY_KEY_CHALLENGE__k1=" + testKey,
 			"RELAY_KEY_DEVICE_REF__k1=" + testKey,
+			"RELAY_KEY_APNS_PRODUCTION__" + testProviderKID + "=" + pemText,
+			"RELAY_KEY_APNS_DEVELOPMENT__" + testProviderKID + "=" + pemText,
 		}
 	}
 }
@@ -170,7 +177,7 @@ func testConfig(t *testing.T) config {
 	return c
 }
 
-func TestBuildServesChallengeAppsAndHealthzAndAnswersUnavailableForTheRest(t *testing.T) {
+func TestBuildServesChallengeAppsAndHealthzAndRefusesAProofThatDoesNotVerify(t *testing.T) {
 	h, err := build(testConfig(t), keyEnv(), system.Clock{}, system.Random())
 	if err != nil {
 		t.Fatal(err)
@@ -209,8 +216,8 @@ func TestBuildServesChallengeAppsAndHealthzAndAnswersUnavailableForTheRest(t *te
 	if code != 200 || !strings.HasPrefix(body, `{"challenge":"c1.k1.`) {
 		t.Errorf("challenge: %d %s", code, body)
 	}
-	// A well-formed registration reaches the missing verifier: this build has none, so the
-	// answer is unavailable with handed_off false, not a fake success.
+	// A well-formed registration reaches the real attestation verifier, which refuses bytes
+	// that are no attestation: a typed refusal, never a ticket.
 	var ch struct {
 		Challenge string `json:"challenge"`
 	}
@@ -222,8 +229,8 @@ func TestBuildServesChallengeAppsAndHealthzAndAnswersUnavailableForTheRest(t *te
 	reg := `{"app":"example-app","platform":"ios","env":"production","token":"` + strings.Repeat("ab", 32) +
 		`","types":["alert"],"server_id":"` + core.ServerID(pub) + `"}`
 	wrapped := `{"challenge":"` + ch.Challenge + `","request":"` + base64.RawURLEncoding.EncodeToString([]byte(reg)) + `","attestation":"AAAA"}`
-	if code, body = post("/v1/register", wrapped); code != 200 || body != `{"result":"unavailable","handed_off":false}` {
-		t.Errorf("register without a verifier: %d %s", code, body)
+	if code, body = post("/v1/register", wrapped); code != 200 || body != `{"result":"rejected","reason":"bad_attestation"}` {
+		t.Errorf("register with a garbage attestation: %d %s", code, body)
 	}
 }
 

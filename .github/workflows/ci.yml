@@ -88,10 +88,12 @@ jobs:
         with:
           egress-policy: block
           # The docker build pulls the two pinned base images from Docker Hub (blobs come from its CDN
-          # hosts) and gcr.io.
+          # hosts, and from the S3 bucket behind them: the first attempt of a run blocked
+          # docker-images-prod.s3.dualstack.us-east-1.amazonaws.com) and gcr.io.
           allowed-endpoints: >
             api.github.com:443
             auth.docker.io:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
             gcr.io:443
             github.com:443
             objects.githubusercontent.com:443

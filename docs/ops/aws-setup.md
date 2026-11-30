@@ -188,6 +188,11 @@ the contract the relay's `KeySource` adapter follows.
 | `apns-production` | no | yes |
 | `apns-development` | no | yes |
 
+The role and the permissions boundary allow one SSM action, `ssm:GetParametersByPath` (the one call of
+the relay's key source, once per key type), and `kms:Decrypt` through SSM. Which resource ARN IAM evaluates
+for `GetParametersByPath` on a path without a trailing slash (`.../ticket`, or `.../ticket/*`) is **not
+verified**: both forms stay in the policy until a first real run shows it.
+
 A key type that is not in this table has no reader. To add one, extend
 `register_key_types` or `push_key_types` of the instance module.
 
@@ -274,8 +279,15 @@ overlap, identified by the `kid`. To rotate:
 Configure the GitHub environment first (step 6), then run the workflow
 **Deploy infra** (`workflow_dispatch`) for `APP`. It plans, waits for the
 reviewer, and applies the saved plan. The first apply needs the quota from
-step 2 and uses a stub package (phase 0); a real build replaces the stub in a
-later change.
+step 2.
+
+The workflow input `package_source` is `build` (the default) or `stub`. `build` runs
+`infra/scripts/build-package.sh`: `./cmd/relay` is compiled for `linux/arm64` with `CGO_ENABLED=0`,
+`-trimpath` and no build id or VCS stamp, stored as `bootstrap` in a zip together with
+`profiles/APP.json` at the path `TF_VAR_profile_path` names, and the base64 SHA-256 of the zip is
+handed to OpenTofu (`TF_VAR_package_path`, `TF_VAR_package_hash`). The same inputs give the same
+bytes. It stops when `profiles/APP.json` does not exist (`profiles/README.md` says what the
+first app's profile still needs). `stub` is the inert placeholder of phase 0: a script that exits.
 
 ## 6. GitHub environment (required reviewer, variables)
 
@@ -303,7 +315,12 @@ gh variable set AWS_DEPLOY_ROLE_ARN --env production --body "<deploy_role_arn>"
 gh variable set AWS_REGION          --env production --body "eu-central-1"
 gh variable set TF_STATE_BUCKET     --env production --body "<state_bucket>"
 gh variable set TF_VAR_account_id   --env production --body "<12-digit account id>"
-gh variable set TF_VAR_profile_path --env production --body "profiles/<APP>.json"
+# Where the profile lies in the package: the build stores profiles/<APP>.json, and a Lambda package is
+# unpacked to /var/task, so the function reads it from there.
+gh variable set TF_VAR_profile_path --env production --body "/var/task/profiles/<APP>.json"
+# The host name servers sign: lower case, no port when it is the default one of https. It is handed to
+# the functions as RELAY_PUBLIC_HOST and must be the name of the edge in front of them.
+gh variable set TF_VAR_public_host  --env production --body "<push host name, for example push.example.org>"
 gh variable set TF_VAR_register_reserved_concurrency --env production --body "2"
 gh variable set TF_VAR_push_reserved_concurrency     --env production --body "5"
 ```

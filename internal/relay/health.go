@@ -21,12 +21,27 @@ const (
 	HealthUnavailable HealthStatus = "unavailable"
 )
 
+// Probe is an adapter's own statement that it can do its work, for example that a gateway
+// can sign for the provider it serves. A probe MUST NOT call the provider or any other
+// service the relay does not own; a non-nil error means "not ready" and is never shown.
+type Probe func(ctx context.Context) error
+
 // Health is the use case behind GET /healthz: liveness plus a coarse readiness. It
 // calls no provider, so a provider outage never takes an instance out of rotation.
 type Health struct {
 	profile  *core.Profile
 	rings    *KeyRings
 	required []core.Purpose
+	probes   []Probe
+}
+
+// WithProbes returns a Health that also requires every probe to succeed: the instance is
+// ready only when the adapters its function needs are. Probes are asked on every check
+// and must therefore be cheap; an adapter caches what it can.
+func (h *Health) WithProbes(probes ...Probe) *Health {
+	c := *h
+	c.probes = append(append([]Probe(nil), h.probes...), probes...)
+	return &c
 }
 
 // NewHealth returns the use case. required lists the key rings the served routes need
@@ -48,6 +63,11 @@ func (h *Health) Check(ctx context.Context) HealthStatus {
 		}
 		if h.rings.Status(p).Failing {
 			status = HealthDegraded
+		}
+	}
+	for _, probe := range h.probes {
+		if err := probe(ctx); err != nil {
+			return HealthUnavailable
 		}
 	}
 	return status

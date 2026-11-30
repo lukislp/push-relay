@@ -180,7 +180,7 @@ func genEnvelope() any {
 		ok(func() map[string]any { p := alertPush(groupValue); p["collapse"] = collapseValue; return p }())
 	maxToken := hex.EncodeToString(append(append(append(derive("max token a"), derive("max token b")...), derive("max token c")...), derive("max token d")...))[:200] // 200 characters
 	maxE, err := refContentEncrypt(contentKey, derive("content nonce maximum")[:12], appID, "alert", "c1",
-		[]byte(compact(map[string]any{"body": strings.Repeat("m", 2560-len(`{"body":""}`))})))
+		[]byte(compact(map[string]any{"body": strings.Repeat("m", 2560-len(compact(map[string]any{"body": "", "id": envelopeID}))), "id": envelopeID})))
 	if err != nil {
 		panic(err)
 	}

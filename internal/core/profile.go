@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -39,7 +40,21 @@ type PlatformProfile struct {
 	Environments []Environment
 	// AttestEnvironment is the device-attestation environment the relay accepts.
 	AttestEnvironment Environment
+	// DeliverySettings are settings for the adapter that delivers pushes of this platform.
+	// The core validates their shape (count, size, characters) and carries them; it does
+	// not know what any key means. Accessors hand out copies.
+	DeliverySettings map[string]string
 }
+
+// Bounds of PlatformProfile.DeliverySettings.
+const (
+	// MaxDeliverySettings is the largest number of delivery settings of one platform.
+	MaxDeliverySettings = 16
+	// MaxDeliverySettingKeyChars is the longest delivery setting name.
+	MaxDeliverySettingKeyChars = 32
+	// MaxDeliverySettingValueChars is the longest delivery setting value.
+	MaxDeliverySettingValueChars = 128
+)
 
 // Limit is a request budget: Requests per Window, per server, for one urgency.
 // The core does not count; the edge and the adapters enforce it.
@@ -110,6 +125,7 @@ func (p *Profile) AppID() string { return p.appID }
 func (p *Profile) Platform(pl Platform) (PlatformProfile, bool) {
 	v, ok := p.platforms[pl]
 	v.Environments = append([]Environment(nil), v.Environments...)
+	v.DeliverySettings = maps.Clone(v.DeliverySettings)
 	return v, ok
 }
 
@@ -209,7 +225,7 @@ func (p *Profile) parsePlatforms(raw json.RawMessage) error {
 	}
 	for name, body := range pls {
 		pl, _ := ParsePlatform(name)
-		o, err := decodeObject(body, "team_id", "bundle_id", "environments", "attest_environment")
+		o, err := decodeObject(body, "team_id", "bundle_id", "environments", "attest_environment", "delivery_settings")
 		if err != nil {
 			return profileErr("platforms.%s (%v)", name, err)
 		}
@@ -240,9 +256,67 @@ func (p *Profile) parsePlatforms(raw json.RawMessage) error {
 			return profileErr("platforms.%s.attest_environment must be production or development", name)
 		}
 		pp.AttestEnvironment = attestEnv
+		if o["delivery_settings"] != nil {
+			settings, err := parseDeliverySettings(o["delivery_settings"])
+			if err != nil {
+				return profileErr("platforms.%s.delivery_settings %v", name, err)
+			}
+			pp.DeliverySettings = settings
+		}
 		p.platforms[pl] = pp
 	}
 	return nil
+}
+
+// parseDeliverySettings reads the flat string map of a platform entry. Names are 1 to 32
+// characters of a-z, 0-9 and '_', starting with a letter; values are 1 to 128 printable
+// ASCII characters without a space. The core does not interpret either: the adapter that
+// receives the map does, and refuses a key it does not know.
+func parseDeliverySettings(raw json.RawMessage) (map[string]string, error) {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil || members == nil {
+		return nil, errors.New("must be an object")
+	}
+	if len(members) > MaxDeliverySettings {
+		return nil, fmt.Errorf("has more than %d entries", MaxDeliverySettings)
+	}
+	out := make(map[string]string, len(members))
+	for name, value := range members {
+		if !validSettingName(name) {
+			return nil, errors.New("has a name that is not 1 to 32 characters of a-z, 0-9, '_' starting with a letter")
+		}
+		var s string
+		if err := json.Unmarshal(value, &s); err != nil || !validSettingValue(s) {
+			return nil, errors.New("has a value that is not 1 to 128 printable ASCII characters without a space")
+		}
+		out[name] = s
+	}
+	return out, nil
+}
+
+func validSettingName(s string) bool {
+	if len(s) == 0 || len(s) > MaxDeliverySettingKeyChars || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'a' || c > 'z') && !isDigit(c) && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func validSettingValue(s string) bool {
+	if len(s) == 0 || len(s) > MaxDeliverySettingValueChars {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x21 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Profile) parseTypes(typesRaw, urgencyRaw json.RawMessage) error {

@@ -1,11 +1,12 @@
 {
   "warning": "TEST ONLY. Every key, seed, token and nonce in this file is derived from a public label and protects nothing. Produced by tools/vectors; do not edit by hand.",
-  "description": "Content encryption of alert bodies (README, 'Content encryption'). e = b64(nonce(12) || ciphertext || tag(16)); AES-256-GCM; AAD = app_id || 0x00 || type || 0x00 || kid; the plaintext is compact JSON padded with trailing spaces (0x20) to a multiple of 256 bytes, at most 2560. The relay never decrypts; these vectors are for the server and app libraries. A decrypter authenticates, then parses the padded text as JSON: trailing spaces are insignificant whitespace.",
+  "description": "Content encryption of alert bodies (README, 'Content encryption'). e = b64(nonce(12) || ciphertext || tag(16)); AES-256-GCM; AAD = app_id || 0x00 || type || 0x00 || kid; the plaintext is compact JSON padded with trailing spaces (0x20) to a multiple of 256 bytes, at most 2560. The relay never decrypts; these vectors are for the server and app libraries. A decrypter authenticates, then parses the padded text as JSON: trailing spaces are insignificant whitespace. encrypt: contents a reader accepts. decrypt_fail: ciphertexts that must not authenticate. reader_reject: ciphertexts that authenticate but whose plaintext a reader must refuse.",
+  "plaintext_layout": "A JSON object with the string members title and body (each optional, at least one present) and the string member id (required: the envelope's id, 22 characters of b64). Members it does not define are ignored. The JSON rules of README section 1 apply: no duplicate member at any depth, no null member. The compact object is at most 2560 bytes.",
   "padding": "spaces (0x20) after the closing brace of the compact JSON object",
   "encrypt": [
     {
       "name": "short",
-      "description": "A short alert, padded to 256 bytes.",
+      "description": "A short alert with title, body and the envelope id, padded to 256 bytes.",
       "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
       "app_id": "example-app",
       "type": "alert",
@@ -24,10 +25,10 @@
       "type": "alert",
       "kid": "c1",
       "nonce_hex": "28df29aad0d056d99a5e42cf",
-      "plaintext_json": "{\"body\":\"MÃ¤her fertig\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\",\"title\":\"GrÃ¼ÃŸe â˜€\"}",
+      "plaintext_json": "{\"body\":\"Mäher fertig\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\",\"title\":\"Grüße ☀\"}",
       "padded_length": 256,
       "aad_hex": "6578616d706c652d61707000616c657274006331",
-      "e": "KN8pqtDQVtmaXkLPNvfDaAkYhZ5DEE9LeXQQg-B2akBhWjw0ILh2Xk3rBG87aoRAs_BPPMGhr7AcSH46znoAQI6S7WvCyFJMYLwBE0BxCvosNnG3Kbj4Ft2b3LtXSZOHSl4AhTa2-M19sattnpzQJPQ9J4oUOeX9JsUB6yHc35mNsEBz-dJLR2KpaIpb7ewGMhtZrQ0a0q3K9lLFt3LljDQ107t8BVQ6rfVOsKoWQBkdxAtqIX8Ua-_eeevQpDAIuUA6bCk6ueHJBFdWJiiuhglZhZudPiEhiZSy-xDJ0gufIpMy_4c3LQL-Emhm44nxPumAm2ORu68b7nRQdpLpAz5wOoETjTwzCuz9472clwswH62fVWAnCWl77fw"
+      "e": "KN8pqtDQVtmaXkLPNvfDaAkYhZ5DEE9s07UKxvQzflF6SXd_IP0wFRPrcB4fVNdH7thsE868t4ghQyE3nlwhT-_Z7TOJyFddLuMBbhD1xPowke2WMv1iDt14XlDrizELSAMAhTa2-M19sattnpzQJPQ9J4oUOeX9JsUB6yHc35mNsEBz-dJLR2KpaIpb7ewGMhtZrQ0a0q3K9lLFt3LljDQ107t8BVQ6rfVOsKoWQBkdxAtqIX8Ua-_eeevQpDAIuUA6bCk6ueHJBFdWJiiuhglZhZudPiEhiZSy-xDJ0gufIpMy_4c3LQL-Emhm44nxPumAm2ORu68b7nRQdpLpAz5wOoETjTwzCuz94xD1vxBDY8Mhcc7BYTsuWkU"
     },
     {
       "name": "over_one_block",
@@ -44,16 +45,55 @@
     },
     {
       "name": "maximum",
-      "description": "Compact plaintext of exactly 2560 bytes, the limit.",
+      "description": "Compact plaintext of exactly 2560 bytes, the limit: a body and the id, no title.",
       "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
       "app_id": "example-app",
       "type": "alert",
       "kid": "c1",
       "nonce_hex": "4f5d08318d8fd494dd3c7096",
-      "plaintext_json": "{\"body\":\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"}",
+      "plaintext_json": "{\"body\":\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\"}",
       "padded_length": 2560,
       "aad_hex": "6578616d706c652d61707000616c657274006331",
-      "e": "T10IMY2P1JTdPHCWxK4NUaVH7Bz0_wgXyC-ZplW60h_QtR5tcUKpmYFboiPsI_RThRTQ3Zo2fkUEycJ_kYGtpIzPpq54b7gaZ8Gh78BTambpwC4yL4pM09RtMW-Mb5vUjfPNiUeii398f345-aziegypf-ypVhPn_bBTkgOYJHQozoHTubQl1aXouAI-ENQDo-TTzXcC1EWcTv2pMyAjv_uJuJHMt1zajke54TQEzQMiwYe8Wua7_z0n4_DyKyEoW5rI5MwByPf1ys-13gMcNJT-Gb4HFsnOou1An2Z40dZYneF2pkbv3e9JqKJGLUUXF9y7DVd11PwSfvstqmKLQZwUlQtBVydn_QZ3HTD3yr7PV-IRDd7ye1A25o8W2rnkceeltbeYU1rVAKCMESLGqrZYPdIKKd1D37Y6vA60qvGK8hTnb4jGFGDWMWI4JUt_IXS2z67I8e338kIiA_oCO6Yx_f_4cM1XqKQkg-yMyw5Iku1V6FhKIUTrj8qssalXaROBz8Ly0_66S_TpHQg9B179F6pCDMfq5DYIRM-WDK-tVz-L-nFy4x-iWUK3YE2oFPBNAYWpYba9bQr1HlVMbPg8l6x5v4qa1KJt_CfigdfxBFfaWo9xBUl_dMXdHTQ06D1_pjTQqbD5etwhPZ18zBbG85TN3XxKadoLa3tYIwK6ENCZBTCF229GxjyF9zASo69xKyfJV3_n78bLiPqV18CMsdwwNcz8KzGI3smXMdwVRVC0_b5nI_rGlfjp8Txd4tURk2iSKWtPIMOrpx-sA1Psm5HFfgBwlWehRb8vltm33D9x5uCpgpMxfFbQ22DtbsFe9wAdExO-sB7Uj9AdZ8MUv6u13chx6Q4HJdf0St4rbOZsanuqmVSO7mOtgLgboqJiGGjBkap0QnzkluSuhTYqFI71eULGwqpUOxOFXAH0ToVyJP5iQdirTrQPcu9eVEZP3FguiUl7Y4jRLopbLBsXe3oJHjlpFNAs1Tc-ONIJTDVacz-OxT3Iff2n7J2VRuy03JxdWJdJt-uheeUUUuc8WcVTlf1nVq3oM1owWC-qtBziinb3I3CFQ4bQqgQwyz3Ij8rExYaH8DSL6Zs2yc-CnvPu0KstBQJ-yKQ7J_xkJr7ArLqg9Tn5g3rDj8AD3MuAUPBqsU7X1b3A9ob374lsejZfIodcAPDO8QU0_0dS3SY2Mx0wAsK6-v_0G5YuHPrLAnHyqXnQV-_ueYJqxQkscGAKW06HJB-8JzU9-FzdDS10aTb6j0PxaQRPszxxXixBU7K6_zbwzqJNmR4znPwMhvhR4WoySnoXFt_3Ceyr28b3qB5o4ZtKqBs3v3Imv-DpQnTbB6P0Ax26kwCsVtGpiLX1GpM8ls2bV4kZzpeHuKRCImQiKxfHlIktpixJOnRbpcstgzJ6F3GRloJ9nsQkXBNsamrELzDhNqOlrPFQrGe66X_Muc2p95dT5ogtU7mHm5kNxLPYT065pimrwKioMpnSNrY0priSXOsDOr92e_RN86LhSEhi7HTWdWOH072GOllBkZBq__nCkr23iC_oOx11NA6O8hKzP0D3m0riCQawLDZ94y_Y0Sv561zwoEfXKJ1zxyh43U8SKfzxOsXLHdt1zpt3Kt5lbP22xmHp-ZzIkJ_KwRJXDhX9T6VENXbqCDo3NyAwg7q4773GtSu2kwtCKFwtvmgAlPAM_hZ41V9f3P5f2LYzNr5MnHPh8V3q5TqAM-9sDkmQSNWxzMf4soCPe41VMG8Lak0Ew93QLcXaJhoG5CJulEN22Yoz6oiyE5SiFcOlLS4qdvo7pqFF3s5RuVn4UcUEvnIstJZI2CbadNGKyLtcjjQnRN7HItpe3wHcykAtZhLlVbAhp1qEkn-bC8SBwOt5c1fZhO8GQcRBPAeSIYtzdeG6zNbhctpE6wYoNhNVpKg9O_4RNr_ZekHl_eGXxRX_YygUKge-EPOL4pmQJh1zboncLU_dM_i9FHTu_nkdt_R-ax3EsK-4tP3u5UddIFQGxUEF1k3BVNGjUkx5kSSrzKTkXa6gq-rwCbQway2Tbw7ZJKNHxIyXTcvfi1K-a0uvSXUpmu5FAuHFMkgvKfOlVW6diurJOpVN-9Q1j301mot3IAtdf_9RICHllzTFh_vvwoEikFUnrCLyNVQWVa3ZEseg9TnKeV8NaIgn6-EexrD6EhqKHGa_Z4KdXxE5-lgtdV9Hhmcbe9-8qbkvLWxffYVa3svcvJiAbb-px4s5GDfL51ff7iEbcSJGCgxWDDPmrZuwVaNffUudtmW6kUNawfMWdbDgqpUuH-Hn5BeaYnb-7CG13lIOr9HLVlfeRO69o_Bhzswt-5AbuQJBE3Yc8F0Y1Hn_s1TPqjcUunjrw4n35FYj5aM8_wzVsx_hofJvyp8Z2AIL6UUoVSacGx9nKtQKV-dgiAL6XOlEOtEqrkJea1rRFTDFRteRMs7TR1AjMfgfFDrK5GRuJw9ac73oP9lfUqotCkS3Vu8fwGfPOoWRUFvrsVDrAeSDlVITpT_jx3CLd_NSgOljnjIxq0YMMAn6-XRjHzhMxS5e0qg8xOpxyEoim3IjgIEAi-YViPNYmHmEXaXqEUuwMZvjWoK9vYzkcigSBsfH6V9vl2to-4CyJbHqcHXj4ZdXCr96J8LRahDRZu394mfOwtV37M6uaIE30ve214dCVy9FH1fIw5HcEk8eVd9SeikOSh-vwL1RPOVT2h60dz7i_6lCRvxcy1xJ40HTsUnFA9ImQFyXD12fgpDbNJwBJjWSOpeIWpTjDi8ay4s6CvdK6AUyhdBI92oNiXEPZMn7aX7oLJPliiCYvBA_ZZNfXil9Mn9Fl--dN1yIG5tReyQfcZqrHP0xPjFTKlnBH-fIX57EVFHqwhArPFQcvX_RV2EVd9We_o7gl5GOCL5Y4GBAZV4Ye0iieTGsgseS0jdprkoIhIW07Rcaz6aax_QnqOyvTzQYNHyefTK7Hg_Ihl2cX_kfFj1EqQi2toPRCQKqOm3ucDSPzXNYEIGUn7d6PCV3skfZKDXhmcwfTZTO4f7MUvRrWS6PcavGyM8PkmnRjYe5j_v3CElq2ajzMb4EPJfxFS3bKkvjHxbWbQZxKIpiu6Ww3c7cgyAU7Hz37bdgU2XnmEMGgOaP2pS615YEFqC9YFkNWM9XiMHya8mClZA9ncAH-IVF2JMWGYpbzOpu9R83s6_gmt7azUHXLPlE8I3JxXhGrCahxPY_HSUNuGBTemHgjNHypb1CC-46F3BWdLYRAw5Y9tH0NvkH3xlzOHnAPpHdiF71unu6j00Fze8LvqrbbqtABgIzn8VMQIWFxVxm6yTiftu_j2mXhU8FG-TbK5pjlQShCwUxHISY9DYvmN4SFBoFVJ_DMhWumPdSQKe2sEYsUXjh9OLNbW_mpLvvnyXKV5IuOk2x589qv7afOA__hEOeMOw"
+      "e": "T10IMY2P1JTdPHCWxK4NUaVH7Bz0_wgXyC-ZplW60h_QtR5tcUKpmYFboiPsI_RThRTQ3Zo2fkUEycJ_kYGtpIzPpq54b7gaZ8Gh78BTambpwC4yL4pM09RtMW-Mb5vUjfPNiUeii398f345-aziegypf-ypVhPn_bBTkgOYJHQozoHTubQl1aXouAI-ENQDo-TTzXcC1EWcTv2pMyAjv_uJuJHMt1zajke54TQEzQMiwYe8Wua7_z0n4_DyKyEoW5rI5MwByPf1ys-13gMcNJT-Gb4HFsnOou1An2Z40dZYneF2pkbv3e9JqKJGLUUXF9y7DVd11PwSfvstqmKLQZwUlQtBVydn_QZ3HTD3yr7PV-IRDd7ye1A25o8W2rnkceeltbeYU1rVAKCMESLGqrZYPdIKKd1D37Y6vA60qvGK8hTnb4jGFGDWMWI4JUt_IXS2z67I8e338kIiA_oCO6Yx_f_4cM1XqKQkg-yMyw5Iku1V6FhKIUTrj8qssalXaROBz8Ly0_66S_TpHQg9B179F6pCDMfq5DYIRM-WDK-tVz-L-nFy4x-iWUK3YE2oFPBNAYWpYba9bQr1HlVMbPg8l6x5v4qa1KJt_CfigdfxBFfaWo9xBUl_dMXdHTQ06D1_pjTQqbD5etwhPZ18zBbG85TN3XxKadoLa3tYIwK6ENCZBTCF229GxjyF9zASo69xKyfJV3_n78bLiPqV18CMsdwwNcz8KzGI3smXMdwVRVC0_b5nI_rGlfjp8Txd4tURk2iSKWtPIMOrpx-sA1Psm5HFfgBwlWehRb8vltm33D9x5uCpgpMxfFbQ22DtbsFe9wAdExO-sB7Uj9AdZ8MUv6u13chx6Q4HJdf0St4rbOZsanuqmVSO7mOtgLgboqJiGGjBkap0QnzkluSuhTYqFI71eULGwqpUOxOFXAH0ToVyJP5iQdirTrQPcu9eVEZP3FguiUl7Y4jRLopbLBsXe3oJHjlpFNAs1Tc-ONIJTDVacz-OxT3Iff2n7J2VRuy03JxdWJdJt-uheeUUUuc8WcVTlf1nVq3oM1owWC-qtBziinb3I3CFQ4bQqgQwyz3Ij8rExYaH8DSL6Zs2yc-CnvPu0KstBQJ-yKQ7J_xkJr7ArLqg9Tn5g3rDj8AD3MuAUPBqsU7X1b3A9ob374lsejZfIodcAPDO8QU0_0dS3SY2Mx0wAsK6-v_0G5YuHPrLAnHyqXnQV-_ueYJqxQkscGAKW06HJB-8JzU9-FzdDS10aTb6j0PxaQRPszxxXixBU7K6_zbwzqJNmR4znPwMhvhR4WoySnoXFt_3Ceyr28b3qB5o4ZtKqBs3v3Imv-DpQnTbB6P0Ax26kwCsVtGpiLX1GpM8ls2bV4kZzpeHuKRCImQiKxfHlIktpixJOnRbpcstgzJ6F3GRloJ9nsQkXBNsamrELzDhNqOlrPFQrGe66X_Muc2p95dT5ogtU7mHm5kNxLPYT065pimrwKioMpnSNrY0priSXOsDOr92e_RN86LhSEhi7HTWdWOH072GOllBkZBq__nCkr23iC_oOx11NA6O8hKzP0D3m0riCQawLDZ94y_Y0Sv561zwoEfXKJ1zxyh43U8SKfzxOsXLHdt1zpt3Kt5lbP22xmHp-ZzIkJ_KwRJXDhX9T6VENXbqCDo3NyAwg7q4773GtSu2kwtCKFwtvmgAlPAM_hZ41V9f3P5f2LYzNr5MnHPh8V3q5TqAM-9sDkmQSNWxzMf4soCPe41VMG8Lak0Ew93QLcXaJhoG5CJulEN22Yoz6oiyE5SiFcOlLS4qdvo7pqFF3s5RuVn4UcUEvnIstJZI2CbadNGKyLtcjjQnRN7HItpe3wHcykAtZhLlVbAhp1qEkn-bC8SBwOt5c1fZhO8GQcRBPAeSIYtzdeG6zNbhctpE6wYoNhNVpKg9O_4RNr_ZekHl_eGXxRX_YygUKge-EPOL4pmQJh1zboncLU_dM_i9FHTu_nkdt_R-ax3EsK-4tP3u5UddIFQGxUEF1k3BVNGjUkx5kSSrzKTkXa6gq-rwCbQway2Tbw7ZJKNHxIyXTcvfi1K-a0uvSXUpmu5FAuHFMkgvKfOlVW6diurJOpVN-9Q1j301mot3IAtdf_9RICHllzTFh_vvwoEikFUnrCLyNVQWVa3ZEseg9TnKeV8NaIgn6-EexrD6EhqKHGa_Z4KdXxE5-lgtdV9Hhmcbe9-8qbkvLWxffYVa3svcvJiAbb-px4s5GDfL51ff7iEbcSJGCgxWDDPmrZuwVaNffUudtmW6kUNawfMWdbDgqpUuH-Hn5BeaYnb-7CG13lIOr9HLVlfeRO69o_Bhzswt-5AbuQJBE3Yc8F0Y1Hn_s1TPqjcUunjrw4n35FYj5aM8_wzVsx_hofJvyp8Z2AIL6UUoVSacGx9nKtQKV-dgiAL6XOlEOtEqrkJea1rRFTDFRteRMs7TR1AjMfgfFDrK5GRuJw9ac73oP9lfUqotCkS3Vu8fwGfPOoWRUFvrsVDrAeSDlVITpT_jx3CLd_NSgOljnjIxq0YMMAn6-XRjHzhMxS5e0qg8xOpxyEoim3IjgIEAi-YViPNYmHmEXaXqEUuwMZvjWoK9vYzkcigSBsfH6V9vl2to-4CyJbHqcHXj4ZdXCr96J8LRahDRZu394mfOwtV37M6uaIE30ve214dCVy9FH1fIw5HcEk8eVd9SeikOSh-vwL1RPOVT2h60dz7i_6lCRvxcy1xJ40HTsUnFA9ImQFyXD12fgpDbNJwBJjWSOpeIWpTjDi8ay4s6CvdK6AUyhdBI92oNiXEPZMn7aX7oLJPliiCYvBA_ZZNfXil9Mn9Fl--dN1yIG5tReyQfcZqrHP0xPjFTKlnBH-fIX57EVFHqwhArPFQcvX_RV2EVd9We_o7gl5GOCL5Y4GBAZV4Ye0iieTGsgseS0jdprkoIhIW07Rcaz6aax_QnqOyvTzQYNHyefTK7Hg_Ihl2cX_kfFj1EqQi2toPRCQKqOm3ucDSPzXNYEIGUn7d6PCV3skfZKDXhmcwfTZTO4f7MUvRrWS6PcavGyM8PkmnRjYe5j_v3CElq2ajzMb4EPJfxFS3bKkvjHxbWbQZxKIpiu6Ww3c7cgyAU7Hz37bdgU2XnmEMGgOaP2pS615YEFqC9YFkNWM9XiMHya8mClZA9ncAH-IVF2JMWGYpbzOpu9R83s6_gmt7azUHXLPlE8I3JxXhGrCahxPY_HSUNuGBTemHgjNHypb1CC-46F3BWdLYRAw5Y9tH0NvkH3xlzOHnAPpHdiF71unu6j00Fze8LvqrbbqtABgIzn8VMQIWFxVxm6yTiftu_j2mXhU8FG-TbK5pjlQShCwUxHISY9DYvmN4SFBoFVJ-YZ06-hawRG5Cco1JsQmXayvb8ZEbXsIGkqD7bbYwuOh-i_X6Z1w8eYTsr4Xj3Zu0"
+    },
+    {
+      "name": "title_only",
+      "description": "A title without a body is a content.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "83f3df642457c680112e853b",
+      "plaintext_json": "{\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\",\"title\":\"Only a title\"}",
+      "padded_length": 256,
+      "aad_hex": "6578616d706c652d61707000616c657274006331",
+      "e": "g_PfZCRXxoARLoU7eHt5xSnQ-bcB1zv16GU_05xSFdanerHi78aQgjfWcGrzZht9bUN3Hf-nwcF1VEgvJW-jg7bct0axdrbQA9E33ibu_ps0B2VNhY08rs78cIjYwK6QCiduD-wC3AbpVDFQovdUHWPkfg52yOojzVdffS6Po1ZtXv2SZXLY99-e3MdTLuHY0yA42k55P7-Z2Gvo4cRrwz2X1wOtiuyVAkk2tEMPlVHOA8yBEGAuVTACWsVPalsO0bVfV-3Xl-chE9pUfv6WhA0IwFkaO8jNwgFLhZtW1qhjxDVsTlXo06mmGygMxO9-DARPqk7_rqGpRYpKRIW7VPK9gpMMKbpAQiKLrBzEXUXzol7ui8exmZgFFCY"
+    },
+    {
+      "name": "body_only",
+      "description": "A body without a title is a content.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "13360083c01bec73f42aa7df",
+      "plaintext_json": "{\"body\":\"Only a body\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\"}",
+      "padded_length": 256,
+      "aad_hex": "6578616d706c652d61707000616c657274006331",
+      "e": "EzYAg8Ab7HP0KqffvEtS-_oT-kaw-wGVIsAJINGNfY55WvBiqpLnd7TRNljm8Xgvoal62-8lcfluVkJRBH-msHsbh3GjeT2CW3yGxtgu2iu0c0O298WlscY8OR3EL-cvApNTKs3Ejzp9wvThif-hueB_A8iOWkbjcO8i3_AImxoWCU5vwurMptSTYRi2mkfix8SicH9vOpesqu3d3Iv_guHTg47JGlFoeiRu_1_zQaHOi7O_e-Eh4wGSi8qRsjLXJp8Pu4I3gCkupKlYblcb3lP7otBk3XWj4CIDcgvuKMGJaX6LDVRLe4WCB9EgSjBYNLvH8jql7KnJxyes_wXnAqVCltWL3rH_rWiiniHNXX9iB5ZHOm1VMYCqtHQ"
+    },
+    {
+      "name": "unknown_member_ignored",
+      "description": "A member the contract does not define is ignored by the reader, for forward compatibility.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "7e0ce1458b38fa8d139b05c4",
+      "plaintext_json": "{\"body\":\"World\",\"future\":{\"x\":1},\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\",\"title\":\"Hello\"}",
+      "padded_length": 256,
+      "aad_hex": "6578616d706c652d61707000616c657274006331",
+      "e": "fgzhRYs4-o0TmwXEQFU4Vl7SAT5rtsiDfx_v5B24gQmLsSQx3LQH_Fsf8a-L4mivbw0SFNV6YXi0eyyp5D2U5DVUalZGg0YXIjUipn3FMzohi54SvJwNFNe-1KkvQqeovL7RlIil-guy7G3jKeOwYMPmd7zsQkx0grmK6X4r8bKNR1-unYxH22MCYGFYSOufDxYP1R-DOK0YbzH5hPd4E5m1HT1fAzFgXrLleYyOxoK5oNkm2s2sYHdxE5GnNmj6VY8dClqNRi1Il7YZg_lIoLJtj5l8IDaxBHu-3lPlVUPJP76LZn8SdCuZ70u7Hvaz7WMbNHzOp5SHpTeNdhuxICO_rRyvNou_injaH14VHwyxo0poSarbv9l8wrY"
     }
   ],
   "decrypt_fail": [
@@ -103,6 +143,116 @@
       "e": "Jd_kfIL5XSWbV2r-hX3aA56GZGD6JZH71htDz9ccj8M52CVXk0VO8qf-gd3MeJhpGr8MHWijBdRitaUsmWYQsBZ9SyYEZ1xWh20N_mDBPuHGxXQy1llRCtZHG40mWNENlgcOLMCYP7B1IXKoPmYfe8s96RPyZBp9gNDOB6A8InRlfD1T9Lxl10lxHs4Tv3tVZOmW1PbCHkD8BjG2useZh4BFHrAM9oNXdxA1vwTG9OfpToZVt8xwVAl7Qs6Qeg1pgFUX2O1Imny0Wp_y-txzNRqqlpR2B5zC8danF5YMqVRhQexJV_Qdo30uSXj2gCbAnVL--OJfPnDEWjpCPCBtdvt2lRM1gV2pN3cNgZQw0PjH7ghDhBViIMlwC4w"
     }
   ],
-  "refuse_plaintext_json": "{\"body\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}",
+  "reader_reject": [
+    {
+      "name": "reject_no_id",
+      "description": "No id member: the content is not bound to an envelope.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "9602e1ffc52437d387edc079",
+      "plaintext_json": "{\"body\":\"World\",\"title\":\"Hello\"}",
+      "padded_length": 256,
+      "e": "lgLh_8UkN9OH7cB5juibrh8OjICLuSP50AgmUNlHytCRpNMiN4SQr8YLZMEEoemowv4S27d-AsItaKzVYf5__QOy4Y-q9d7wYVwopIyofBHSbt7tDDmrbrGQXD7N1dCLVgazxP_DqwAWdIkM0YXIth1U69ha-8CX1r35iQ-qMiYLFpD7ajDVwANYWDff4iTos6bT3saq-jnszYRTZ-ChoP0Tx0XwLQU-YEXbJLkj-0FDtBLoGdFovIAYnR8HPDWatcNBV2Qp7PAUPwe41mf1Qwln1jj8wy0XYz4im7QwKBGTYfJSbkh6OMjposdBiLNnVbrI6W20z-m6VFtefF3d61dRcyVklC_yYNn0OJmzRgQ9mBKrrNhHqliYjB4"
+    },
+    {
+      "name": "reject_id_not_a_string",
+      "description": "id is a number.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "2f0676b4f17a70f923b44d4e",
+      "plaintext_json": "{\"id\":7,\"title\":\"Hello\"}",
+      "padded_length": 256,
+      "e": "LwZ2tPF6cPkjtE1OKOCi8RZQhWd1pdOgrQMf3ahnak7dCnjYuNyIugl_55qZd3lxfPgcX4nWEWyxcEAIh9G3vo3cAJ8Enf_SjSztQhkwR8dNpuXix1EKOY9oX1QheDJl6oZ-CJPO9NmLkSM4aTX2A687k7MpxczxPqe8ijKl5TPZL1gukYg8kbaALicd6vDN4YZyYYlQyZFgukQKHVcpVBC9KdAOfpKTmr7Qz3sgZtMzkgAZdf9uXGdcf4XPEh50cxjvLt1nK8hkamta7gCBJlyG1SFR2JPCpWiFTZXr3dr7QhPDzCogkUJNLN64AnTZlhk_QqUvtmllLP6iQNQWoS1XkfBoZO7aZBIQfD2RTmcA9vKXLq_tZ9vzpFA"
+    },
+    {
+      "name": "reject_id_wrong_syntax",
+      "description": "id is a string but not an envelope id (22 characters, b64 of 16 bytes).",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "82c21a9654478ba2a325a31d",
+      "plaintext_json": "{\"id\":\"not-an-envelope-id\",\"title\":\"Hello\"}",
+      "padded_length": 256,
+      "e": "gsIallRHi6KjJaMdBmVP-YgkwgovC97a1hEG_ZRQ8nqVW8vNueHOZe7hMWnzwBwoSAAf-tSwNMv0cMGz-hMIj7-u6T_RmSe72QyV4vujHody1Syfmfovys6Sfut8lgo60SkCbcuc7bmCVkNgOse1rx5GYFM26wmbZVZ03d2525jIW5T4j7sQTW2b3DRTyll97w6eXoq6PXx8B0RqMV6pfB7MAfFnV2qcN0jcHTJKmRLffgNiIPVHLFrVvuywQP4Q1AsQfy-toQXeyrXZGFP_GQICslJ6jEVqxCpO59lYX-HtNVIr7LPJANmlrs6VakTy_DomnRW5qOvm4eQ6pb5gP8gevPlRPQJnu4oKRaM-B2ym3Ac2eqql18s9hqU"
+    },
+    {
+      "name": "reject_neither_title_nor_body",
+      "description": "id alone is no content.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "1c6f7ac00e5bec382f137f4a",
+      "plaintext_json": "{\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\"}",
+      "padded_length": 256,
+      "e": "HG96wA5b7DgvE39KZulFK3-rVsSPnhz7JNXH8nsg_TORkrdHtq0-rDbuQrfQkGhdJFl9dz8SZbRxjjCRga3-U1ejLHgo_G8PV8J859GRRwiY5yiDyHghznUON0gb1b88PPSPWcKnzMHAKJaSPe2MG45pkQbKarbuyvZroU9VMmDAp4-vqIEhEssWxN4QnvDlZfEuL3XFtvboSXYGLhEd24P2wkeb-v-B8Sh6Qx2kGv4HJWdIYMjxv-Hwob_Xqwx5HC_RT4xVOLuLdHm6YMDAuQ8k7_iXlHyBiIhXjuHLWjRK0A0bSIfZCMtbVMG9msiRc5BUzAYRh8JMxoSxhG22zvOWER5qc6mLcRTjhi9FT_BceFJJSCva7_Mrs2s"
+    },
+    {
+      "name": "reject_only_unknown_members",
+      "description": "Unknown members do not make a content.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "f633483444aa2b63f2b070c2",
+      "plaintext_json": "{\"future\":\"x\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\"}",
+      "padded_length": 256,
+      "e": "9jNINESqK2PysHDCDfXMnTxL7P4-bpCIWsmqnLTnD9ypp4W0kiBFBEFiKjaoiVENkoEK8m9NTHqXEeWMqJkaZNipbvOMSgDmhlt8j7MxcR0xNggvZ-4KJE0sX7LxHbpu48BsELLltA1epjgbto73K0UlpdS_VIjyyPilvvCd3zg-5nP9SlmUeJ2l4qIna2ntoAdeLgyKp8Gk6OPgVa6I-NuSU6laeSpLhNAVi0eFNxgE6cveR5q5rxcSkmaR_8Oj5MFtUsNxkVPTGQEMlHd0CikV1Wtvimc0FohWJk2oDa7SzCNPZ7h3Uykkvk69aI2IqwNPBYjeigTgRob4OkhWSb8to3o5RmQH61n6_A5AEZ4c-XM64VKORDp_W1Y"
+    },
+    {
+      "name": "reject_title_not_a_string",
+      "description": "title is a number.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "295001278d8c05c83e0815ba",
+      "plaintext_json": "{\"body\":\"World\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\",\"title\":5}",
+      "padded_length": 256,
+      "e": "KVABJ42MBcg-CBW66IpKUu-zBi9q0gWhvzKO-kGgfpfMdodDNmZplwFb3VCGSLz51OCSKvS-SI54CHwAsrb3ajj7az1_eTojqOaubwnNwzZC6_U13h2p-JJK3rW9h559e-JNg7A8bYuGZVVSRSBq1N6D7qJBVX8vGB000PA8JgD4sQXCSQX5ropBfctiK86MsRu3Sb7qz-p24r6xATCYoUqnDxjwuzltMxok3u2Fj7pMlwFT7vbJ90jPUSN4HeHe7QPeAGDLyILedPzzqPGEbE2fwvJx39dd-Q49NNUVpuRW3AIk7tvxf5V2AlmWwNrHNMvWMDiohBlyCDqTdTcBdMTgrrCIkOGUa6Z5dlHHchBhVNBNvrwqHNsNSA4"
+    },
+    {
+      "name": "reject_body_not_a_string",
+      "description": "body is an array.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "cc9d9c599114c0e3b048e77b",
+      "plaintext_json": "{\"body\":[\"World\"],\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\",\"title\":\"Hello\"}",
+      "padded_length": 256,
+      "e": "zJ2cWZEUwOOwSOd7z9S0DWuwE6ZHCe-bC6-qCs4vKn9hPMUK-DXKil0J3SBDFjAiVEiK0K-Kz6oHFb0JE6rFqQxrsf2X21RyWBEA8t7JzdWCAGcLMX6IRG9Rgwf99zArA3pMyBS1mN4J9ckBOptoXdwVNT_X_dQKEPYq63J4ftPSGLAbzKZ3NeyMXglrh0jR4bBtW1jCdGweSFCbj5h42HDXtmWn8GPJqVwjLlD7HXCzc8Of31P8FMJAekDyn5nl2u-kZuLNirokYah9QZM9bg5gZtEQsZIzS6B0PV8jQm43uhfkX8YVMn7R8hEwRaEQ8rcYjbnQBcZCI9psBQDYe4SUrKPoReRbrBuLR8rbs0VUyjlcKYb__9dIVN8"
+    },
+    {
+      "name": "reject_title_null",
+      "description": "null is never accepted for a member.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "5537f16eabe83b8e73caa9ff",
+      "plaintext_json": "{\"body\":\"World\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\",\"title\":null}",
+      "padded_length": 256,
+      "e": "VTfxbqvoO45zyqn_gmvUvWChJQWi_yE-fMOzB1qjM0cUgdN2_lg-n3pOikh9OHDFQ7ZxntwNi-czU5v8R8AzquiqgPQSeXBXnMJ-sH-1Roj1w06AbvoK-JCMdOaWZSn1ITIzBjKc1yrG9GfIqvDoKNuiXHiSEGTDxjmSPmze0hsEn872Y-gejZZozLEaNK3V8eP-O3COexRberavwX-9a9et57XDHBJv6btG2eu6i0PVdX2sDvVWaOlK9DnIzOuhz4eG6LzRgAXxXNrp5cJYaFSeoJHgs1tVv7jvLkPr1orMt9uGFZwc0GM-qk2p-leMbMwKduUzFI82CLyaCQIyAERFvTMDRZVWNDGLan_ROSFIwR-1C_03ABzn6eA"
+    },
+    {
+      "name": "reject_duplicate_member",
+      "description": "body appears twice; the two readings (first wins, last wins) would show different text.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "6c70a095a2f7555cfcc79e75",
+      "plaintext_json": "{\"body\":\"one\",\"body\":\"two\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\"}",
+      "padded_length": 256,
+      "e": "bHCglaL3VVz8x551olJQai-JvbVkCtxuoMt3yau5V8tVONJtskZOuC7oRoj74POVw9gVNXly2W_vhITfyGUyssKnPfTYhBnv4QUZKz8UlCg5ya81Ig0CUfmBKmN6yyWxKBt7-gCAK5LuCYdJ1jNXwBcEHEwKJzoM6--NTzx0aD13IXFa7iqK4LXHxdaLdT4cqRIEFaQiOOM433PDxlAnyMzd90ssqknD3IZUV8zjhvj6G8yCqKBlo3pZaLJOYhg9V4PNbEF4uNUuz04nTdAe6Hfr7-YQGLJkaD9M3Y17qLhRhlubZdW9kM0XGYHWQc09KXmy-8Mp6IgKBNOFjWcu0AunWNeWI4Fd7_PY0kgPA1TDqpQD__gVfq_hHKs"
+    }
+  ],
+  "refuse_plaintext_json": "{\"body\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\"}",
   "refuse_plaintext_bytes": 2561
 }

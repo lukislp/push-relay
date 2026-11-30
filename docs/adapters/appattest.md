@@ -23,8 +23,8 @@ key, err := v.VerifyAttestation(ctx, attestation, hash, appattest.AppIdentity{Te
 err = v.VerifyAssertion(ctx, assertion, hash, key, app)
 ```
 
-`AppIdentity` is a local stand-in for the type of the attestation port; the wiring change switches to the
-port's type. Environment values are `core.EnvProduction` and `core.EnvDevelopment`, the profile's
+`AppIdentity` is the identity type of the attestation port (`ports.AppIdentity`; the package declares it as an
+alias). Environment values are `core.EnvProduction` and `core.EnvDevelopment`, the profile's
 `attest_environment`.
 
 Every failure is one of the exported `*appattest.Error` values (`ErrRPID`, `ErrCounter`, `ErrNonceMismatch`,
@@ -327,12 +327,18 @@ checks it.
    and the relay.
 7. A Mac Catalyst build and an App Review binary (ADR section 12).
 
-## Hooks for the wiring change
+## How the wiring uses it
 
 - The port is `VerifyAttestation(ctx, attestation, hash, app)` and `VerifyAssertion(ctx, assertion, hash,
-  publicKey, app)`. The exported `Verifier` has exactly these methods; the wiring switches `AppIdentity` to the
-  port's type.
-- Map the step errors to registration reasons with `errors.Is`. Input defects (`ErrTooLarge`, `ErrMalformed`,
-  `ErrFormat`, `ErrAuthData`, `ErrExtensions`, `ErrNonceExtension`) and proof defects (the rest) may deserve
-  different results; `ErrIdentity` is a configuration error and is not the device's fault.
+  publicKey, app)`. The exported `Verifier` has exactly these methods and a test asserts that it satisfies
+  `ports.AttestationVerifier`.
+- The step errors and the port: every failure of a step is a verdict on the proof and matches
+  `ports.ErrProofInvalid` under `errors.Is` (the application layer then answers `rejected`,
+  `bad_attestation` or `bad_assertion`). `ErrIdentity` is a configuration error of the relay and does not
+  match, and neither does a context error: those end as `unavailable` with `handed_off` false. The table of
+  every exported failure and its class is in `proof_error_test.go`, which fails when a failure is added
+  without being classified. A certificate that is not valid at the relay's time (`ErrCertValidity`) is a
+  proof failure too; it also appears when the relay's own clock is wrong, which a health check of the
+  platform clock would reveal.
+- `Ready` reports that the trust anchor and the clock are in place; it makes no call.
 - Pass a clock that is the relay's `Clock` (the adapter's `Clock` interface has the same method).
