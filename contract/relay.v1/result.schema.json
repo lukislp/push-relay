@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.invalid/relay.v1/result.schema.json",
   "title": "relay.v1 result",
-  "description": "DRAFT. The typed answer of the relay (README, section 7). Only the members of the given result occur.",
+  "description": "DRAFT. The typed answer of the relay (README, section 7). Only the members of the given result occur. A request that is not a call of the contract at all gets a real HTTP status and no body (README, section 7.3), so it has no result here.",
   "oneOf": [
     {
       "properties": { "result": { "enum": ["accepted", "token_invalid", "ticket_expired", "ticket_invalid"] } },
@@ -46,6 +46,15 @@
         "handed_off": { "type": "boolean" }
       },
       "required": ["result", "handed_off"],
+      "additionalProperties": false
+    },
+    {
+      "description": "The reasons only POST /v1/register gives (README, sections 4.4 and 7.1). The edge worker never gives them.",
+      "properties": {
+        "result": { "const": "rejected" },
+        "reason": { "enum": ["bad_challenge", "challenge_expired", "bad_attestation", "bad_assertion"] }
+      },
+      "required": ["result", "reason"],
       "additionalProperties": false
     }
   ]

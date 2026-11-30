@@ -37,6 +37,17 @@ linters:
           allow:
             - $gostd
             - github.com/lukislp/push-relay/internal/core
+        # internal/relay: the application layer. The standard library, the core and the
+        # ports; never an adapter, a cloud SDK or a provider SDK. Its tests are held to the
+        # same rule (the files pattern covers _test.go too).
+        relay-stdlib-core-ports:
+          list-mode: strict
+          files:
+            - "**/internal/relay/**"
+          allow:
+            - $gostd
+            - github.com/lukislp/push-relay/internal/core
+            - github.com/lukislp/push-relay/internal/ports
   exclusions:
     rules:
       # Tests may use a plain http.Get against a local test server.

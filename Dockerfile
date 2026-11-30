@@ -13,5 +13,7 @@ FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c86
 COPY --from=build /out/relay /relay
 USER 65532:65532
 EXPOSE 8080
-# PUSH_RELAY_ADDR overrides the listen address (default :8080).
+# Configuration is environment only (docs/ops/running.md): RELAY_PUBLIC_HOST, RELAY_PROFILE_PATH and
+# RELAY_KEY_SOURCE are required; the profile and the keys are mounted or passed in, never baked into
+# the image. PUSH_RELAY_ADDR overrides the listen address (default :8080).
 ENTRYPOINT ["/relay"]
