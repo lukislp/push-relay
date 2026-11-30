@@ -8,7 +8,11 @@
       "attest_environment": "production",
       "delivery_settings": {
         "fallback_title_key": "push.fallback.title",
-        "fallback_body_key": "push.fallback.body"
+        "fallback_body_key": "push.fallback.body",
+        "activity_title_key_prefix": "liveactivity.",
+        "activity_title_key_suffix": ".title",
+        "activity_body_key_prefix": "liveactivity.",
+        "activity_body_key_suffix": ".body"
       }
     }
   },
@@ -29,6 +33,10 @@
       { "name": "totalRounds", "kind": "integer", "required": true, "min": 0, "max": 1000 }
     ],
     "free_text_fields": [],
-    "push_to_start": false
+    "push_to_start": false,
+    "alert_keys": {
+      "phase.break": 3,
+      "phase.focus": 3
+    }
   }
 }
