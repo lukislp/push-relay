@@ -42,7 +42,10 @@ paths:
         used inside the hash that an attestation or assertion covers (README, section 4.2).
       requestBody:
         required: false
-        description: No body, or `{}`. The body is at most 1024 bytes (a larger one is `rejected` / `too_large`).
+        description: |
+          No body, or `{}`. The body is at most 1024 bytes (a larger one is `rejected` / `too_large`). The
+          request carries `Content-Type: application/json` also when it has no body; without it the relay
+          answers 415 (README, section 7.3).
         content:
           application/json:
             schema:
@@ -50,19 +53,24 @@ paths:
               additionalProperties: false
       responses:
         "200":
-          description: A fresh challenge, or a typed `unavailable` when no challenge key is available.
+          description: |
+            A fresh challenge, or one of the typed results this endpoint gives (README, section 7.3, "Reading
+            an answer"). The relay writes `unavailable` with `handed_off` false when no challenge key is
+            available, and `rejected` / `too_large` for a body over the cap. An answer is at most 4096 bytes.
           content:
             application/json:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/Challenge"
-                  - $ref: "#/components/schemas/Result"
+                  - $ref: "#/components/schemas/ChallengeResult"
         "400":
           $ref: "#/components/responses/TransportRefusal"
         "415":
           $ref: "#/components/responses/TransportRefusal"
         "429":
           $ref: "#/components/responses/EdgeLimit"
+        "503":
+          $ref: "#/components/responses/EdgeUnavailable"
   /v1/register:
     post:
       tags: [registration]
@@ -82,19 +90,25 @@ paths:
               $ref: "#/components/schemas/RegisterRequest"
       responses:
         "200":
-          description: A ticket, a device reference and the ticket's expiry, or a typed refusal.
+          description: |
+            A ticket, a device reference and the ticket's expiry, or one of the typed results this endpoint
+            gives (README, sections 4.4 and 7.3). A bare `accepted`, `token_invalid`, `ticket_expired` and
+            `clock_skew` are never an answer to a registration. An answer is at most 4096 bytes. What an app
+            does with each answer is in README, section 4.5.
           content:
             application/json:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/RegistrationAccepted"
-                  - $ref: "#/components/schemas/Result"
+                  - $ref: "#/components/schemas/RegisterResult"
         "400":
           $ref: "#/components/responses/TransportRefusal"
         "415":
           $ref: "#/components/responses/TransportRefusal"
         "429":
           $ref: "#/components/responses/EdgeLimit"
+        "503":
+          $ref: "#/components/responses/EdgeUnavailable"
   /v1/push:
     post:
       tags: [push]
@@ -302,6 +316,9 @@ components:
           description: The previous ticket, on renewal.
     RegistrationAccepted:
       type: object
+      description: |
+        The answer to a successful registration or renewal (README, section 4.4). It is not a shape of
+        `result.schema.json`: exactly these four members.
       required: [result, ticket, device_ref, expires_at]
       additionalProperties: false
       properties:
@@ -309,13 +326,44 @@ components:
           const: accepted
         ticket:
           type: string
+          maxLength: 2048
           pattern: "^t1\\.[A-Za-z0-9_-]{1,16}\\.[A-Za-z0-9_-]+$"
         device_ref:
           type: string
           pattern: "^[A-Za-z0-9_-]{43}$"
         expires_at:
           type: integer
-          description: Expiry of the ticket, Unix seconds.
+          description: |
+            Expiry of the ticket, Unix seconds. The ticket was issued at `expires_at - 2592000`; its
+            half-life is `expires_at - 1296000` (README, section 4.5).
+    TicketInvalid:
+      type: object
+      required: [result]
+      additionalProperties: false
+      properties:
+        result:
+          const: ticket_invalid
+    RegisterResult:
+      description: |
+        The typed results `POST /v1/register` gives (README, sections 4.4 and 7.3): `ticket_invalid` (a
+        renewal only), `rejected` with a reason of README 7.1, `rate_limited` (the edge worker) and
+        `unavailable`. The branches of `result.schema.json` are referred to by position; the reason lists live
+        there only.
+      oneOf:
+        - $ref: "#/components/schemas/TicketInvalid"
+        - $ref: "result.schema.json#/oneOf/1"
+        - $ref: "result.schema.json#/oneOf/5"
+        - $ref: "result.schema.json#/oneOf/3"
+        - $ref: "result.schema.json#/oneOf/4"
+    ChallengeResult:
+      description: |
+        The typed results `POST /v1/challenge` gives (README, sections 7.3 and 7.4): `rejected` with a reason
+        of README 7.1 (the relay writes `too_large` only), `rate_limited` (the edge worker) and `unavailable`.
+      oneOf:
+        - $ref: "result.schema.json#/oneOf/1"
+        - $ref: "result.schema.json#/oneOf/5"
+        - $ref: "result.schema.json#/oneOf/3"
+        - $ref: "result.schema.json#/oneOf/4"
     Envelope:
       $ref: "envelope.schema.json"
     Result:

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.invalid/relay.v1/result.schema.json",
   "title": "relay.v1 result",
-  "description": "DRAFT. The typed answer of the relay (README, section 7). Only the members of the given result occur. A request that is not a call of the contract at all gets a real HTTP status and no body (README, section 7.3), so it has no result here.",
+  "description": "DRAFT. The typed answer of the relay (README, section 7). Only the members of the given result occur. A request that is not a call of the contract at all gets a real HTTP status and no body (README, section 7.3), so it has no result here. POST /v1/push gives every shape. POST /v1/register and POST /v1/challenge give some of them (RegisterResult and ChallengeResult in openapi.yaml, which refer to the branches below by position) and have a success answer of their own that is not in this schema (RegistrationAccepted, Challenge); README section 7.3, 'Reading an answer', says which shapes a client reads for which endpoint.",
   "oneOf": [
     {
       "properties": { "result": { "enum": ["accepted", "token_invalid", "ticket_expired", "ticket_invalid"] } },

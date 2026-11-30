@@ -159,7 +159,9 @@ header limits of the runtimes; the hash is taken over the decoded registration
 bytes, so "exact bytes, never re-serialised" holds. In a renewal the token and
 the `server_id` may differ from the old ticket's; the attested key is the old
 ticket's and the assertion must verify against it. The contract README,
-sections 4.1 to 4.4, specifies it.
+sections 4.1 to 4.4, specifies it; section 4.5 says what an app does with each
+answer and when it renews (the half-life of section 1 is `expires_at` minus 15
+days; "up to 60 days" above means less than 60 days after the expiry).
 
 Accepted limit: the assertion counter cannot be tracked without a store. A
 replay is bounded by the five-minute challenge and yields a ticket for the
@@ -355,6 +357,24 @@ Still open:
 - That a refused unsigned function URL call is never billed (the phase 0 gate
   tests it).
 - The concurrency quota of the new AWS account in both regions.
+- The content key at sign-out. Section 4 names install, server switch and
+  sign-in; nothing says whether the app deletes the key when the user signs
+  out, or how its server learns to drop its copy and the ticket. The relay has
+  no part in it. Proposal, not decided: the app deletes the key at sign-out,
+  so an alert that still arrives shows the fallback, and asks its server to
+  delete the row. The contract README, section 9, leaves it open.
+- `GET /healthz` through the edge worker. The worker answers with its own
+  body (`status` is `ok`, `degraded` or `down`, plus a `regions` member), not
+  with the relay's body that the contract README, section 7.4, and
+  `openapi.yaml` describe. Either the contract describes both or the worker
+  writes the relay's shape. Proposal, not decided: the contract describes the
+  worker's body as a second shape, because monitoring already reads it.
+- Rules of the contract README that no vector pins yet (they were written from
+  the relay's code, without a Go toolchain at hand): a `null` array element
+  (`types`, `args`, an ignored member of the content plaintext); the second in
+  which a ticket stops being renewable (`exp + 5184000`); the cap of 4096
+  bytes for an answer; the answers of `POST /v1/challenge` and
+  `POST /v1/register` as whole HTTP answers.
 
 ## Consequences
 
