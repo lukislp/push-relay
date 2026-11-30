@@ -122,6 +122,17 @@ type LiveActivityConfig struct {
 	AlertSound string
 }
 
+// namingUnset reports whether no part of the naming rule is configured.
+func (l LiveActivityConfig) namingUnset() bool {
+	return l.TitleKeyPrefix == "" && l.TitleKeySuffix == "" && l.BodyKeyPrefix == "" && l.BodyKeySuffix == ""
+}
+
+// namesDiffer reports whether the naming rule gives a title key that differs from the
+// body key. Equal keys would show one string as both.
+func (l LiveActivityConfig) namesDiffer() bool {
+	return l.TitleKeyPrefix != l.BodyKeyPrefix || l.TitleKeySuffix != l.BodyKeySuffix
+}
+
 // Config is the per-app configuration of the gateway.
 type Config struct {
 	// TeamID is the 10-character team id (claim iss of the provider token).
@@ -212,7 +223,9 @@ func (c Config) normalized() (Config, error) {
 			return c, configErr("LiveActivity key prefixes and suffixes must be at most 32 characters of letters, digits, '.', '_', '-'")
 		}
 	}
-	if la.TitleKeyPrefix == la.BodyKeyPrefix && la.TitleKeySuffix == la.BodyKeySuffix {
+	// A naming rule is either not configured at all (no Live Activity alert is built then) or
+	// it tells the title key from the body key.
+	if !la.namingUnset() && !la.namesDiffer() {
 		return c, configErr("LiveActivity title and body keys must differ")
 	}
 	if la.AlertSound != "" && !validSoundName(la.AlertSound) {

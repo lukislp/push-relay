@@ -3,9 +3,11 @@ package appattest
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"time"
 
 	"github.com/lukislp/push-relay/internal/core"
+	"github.com/lukislp/push-relay/internal/ports"
 )
 
 // Limits on untrusted input, checked before any decoding. A real attestation
@@ -33,20 +35,12 @@ type Clock interface {
 	Now() time.Time
 }
 
-// AppIdentity names the app an attestation must belong to.
-//
-// It is a local stand-in for the identity type of the attestation port; the
-// wiring switches to the port's type without any change in behaviour.
-type AppIdentity struct {
-	// TeamID is the Apple team (App ID prefix).
-	TeamID string
-	// BundleID is the app's bundle identifier.
-	BundleID string
-	// Environment is the App Attest environment the app must be in:
-	// core.EnvProduction (distributed through TestFlight or the App Store) or
-	// core.EnvDevelopment (development builds, Apple's sandbox).
-	Environment core.Environment
-}
+// AppIdentity names the app an attestation must belong to: the identity type of the
+// attestation port. TeamID is the Apple team (App ID prefix), BundleID the app's bundle
+// identifier and Environment the App Attest environment the app must be in:
+// core.EnvProduction (distributed through TestFlight or the App Store) or
+// core.EnvDevelopment (development builds, Apple's sandbox).
+type AppIdentity = ports.AppIdentity
 
 // Verifier verifies App Attest objects. It holds no state besides its trust
 // anchor and clock, so it is safe for concurrent use.
@@ -65,6 +59,15 @@ func New(clock Clock) *Verifier {
 	return &Verifier{clock: clock, roots: appleRoots()}
 }
 
+// Ready reports whether the verifier can decide: its trust anchor and clock are in place.
+// Verification needs no network and no storage, so there is nothing else to wait for.
+func (v *Verifier) Ready(context.Context) error {
+	if v == nil || v.roots == nil || v.clock == nil {
+		return errors.New("appattest: the verifier has no trust anchor")
+	}
+	return nil
+}
+
 type systemClock struct{}
 
 func (systemClock) Now() time.Time { return time.Now() }
@@ -76,7 +79,7 @@ func (v *Verifier) VerifyAttestation(ctx context.Context, attestation []byte, ha
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	id, err := app.resolve()
+	id, err := resolveIdentity(app)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +92,7 @@ func (v *Verifier) VerifyAssertion(ctx context.Context, assertion []byte, hash [
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	id, err := app.resolve()
+	id, err := resolveIdentity(app)
 	if err != nil {
 		return err
 	}
@@ -102,9 +105,9 @@ type resolvedIdentity struct {
 	env   core.Environment
 }
 
-// resolve checks the identity and derives the App ID: the team id, a period
+// resolveIdentity checks the identity and derives the App ID: the team id, a period
 // and the bundle id.
-func (a AppIdentity) resolve() (resolvedIdentity, error) {
+func resolveIdentity(a AppIdentity) (resolvedIdentity, error) {
 	if a.TeamID == "" || a.BundleID == "" || len(a.TeamID) > 64 || len(a.BundleID) > 256 {
 		return resolvedIdentity{}, ErrIdentity
 	}

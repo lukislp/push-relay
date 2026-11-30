@@ -1,10 +1,11 @@
-// Command relay is the plain HTTP entry point. It only wires adapters
-// together; behaviour lives in the packages under internal/.
+// Command relay is the plain HTTP entry point. It is the one place that knows the
+// adapters: it reads the configuration, builds the adapters and connects them to the
+// ports of the application layer (wire.go). Behaviour lives in the packages under
+// internal/.
 //
-// This build contains no push gateway and no attestation verifier: those adapters
-// come in later changes. Without them the relay serves challenge, apps and healthz, and
-// answers register and push with `unavailable` and handed_off false. It does not
-// pretend: nothing here fakes a provider.
+// What a process contains depends on the route group it serves (RELAY_FUNCTION): the
+// register routes get the attestation verifier, the push route gets the push gateway,
+// and neither group builds or asks for what the other needs.
 package main
 
 import (
@@ -20,11 +21,9 @@ import (
 	"time"
 
 	"github.com/lukislp/push-relay/internal/adapters/httpserver"
-	"github.com/lukislp/push-relay/internal/adapters/keys"
 	"github.com/lukislp/push-relay/internal/adapters/system"
 	"github.com/lukislp/push-relay/internal/core"
 	"github.com/lukislp/push-relay/internal/ports"
-	"github.com/lukislp/push-relay/internal/relay"
 )
 
 const shutdownTimeout = 10 * time.Second
@@ -51,30 +50,15 @@ func main() {
 	}
 }
 
-// build wires the use cases and the HTTP handler of one instance. environ is the
-// environment the env key source reads; clock and rnd are the host's.
+// build wires the use cases and the HTTP handler of one instance with the production
+// adapters. environ is the environment the env key source reads; clock and rnd are the
+// host's.
 func build(cfg config, environ func() []string, clock ports.Clock, rnd io.Reader) (http.Handler, error) {
-	profile, err := loadProfile(cfg.ProfilePath)
+	a, err := assemble(cfg, runtime{environ: environ, clock: clock, rnd: rnd}, seams{})
 	if err != nil {
 		return nil, err
 	}
-	source, err := newKeySource(cfg, environ)
-	if err != nil {
-		return nil, err
-	}
-	rings := relay.NewKeyRings(source, clock, cfg.KeyRefresh)
-
-	push, err := relay.NewPush(profile, rings, clock, cfg.PublicHost, relay.Gateways{})
-	if err != nil {
-		return nil, err
-	}
-	return httpserver.Handler(cfg.Function, httpserver.Deps{
-		Challenge: relay.NewChallenge(rings, clock, rnd),
-		Register:  relay.NewRegister(profile, rings, clock, rnd, relay.Verifiers{}),
-		Push:      push,
-		Apps:      relay.NewAppInfo(profile),
-		Health:    relay.NewHealth(profile, rings, requiredPurposes(cfg.Function)...),
-	})
+	return a.handler, nil
 }
 
 // loadProfile reads and validates the profile document.
@@ -89,17 +73,6 @@ func loadProfile(path string) (*core.Profile, error) {
 		return nil, errors.New("cannot read the profile at " + envProfilePath)
 	}
 	return core.ParseProfile(data)
-}
-
-// newKeySource selects the key source named by the configuration.
-func newKeySource(cfg config, environ func() []string) (ports.KeySource, error) {
-	switch cfg.KeySource {
-	case sourceEnv:
-		return keys.NewEnv(environ), nil
-	case sourceFile:
-		return keys.NewFile(cfg.KeyFileRoot)
-	}
-	return nil, errors.New("unknown key source")
 }
 
 // run serves until ctx is cancelled, then drains in-flight requests.

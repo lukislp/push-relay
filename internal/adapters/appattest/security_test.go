@@ -186,6 +186,8 @@ func TestProductionImportsAreAllowListed(t *testing.T) {
 		"encoding/binary": true, "errors": true, "encoding/pem": true, "math": true, "sync": true, "time": true,
 		"github.com/fxamacker/cbor/v2":                true,
 		"github.com/lukislp/push-relay/internal/core": true,
+		// The identity type and the proof-failure sentinel of the attestation port.
+		"github.com/lukislp/push-relay/internal/ports": true,
 	}
 	for name, f := range productionFiles(t) {
 		for _, imp := range f.Imports {

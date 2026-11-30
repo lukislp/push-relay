@@ -226,7 +226,7 @@ func (c *Config) liveActivityPayload(p core.Push, now time.Time) ([]byte, *core.
 // loc-args, and only numeric tokens are accepted.
 func (c *Config) liveActivityAlert(a *core.LiveActivityAlert) (*liveActivityText, *core.Failure) {
 	cfg := c.LiveActivity
-	if !validLocKey(a.Key, 64) || len(a.Args) > 8 {
+	if !validLocKey(a.Key, 64) || len(a.Args) > 8 || !cfg.namesDiffer() {
 		return nil, refuse(core.ReasonBadBody)
 	}
 	args := make([]string, 0, len(a.Args))

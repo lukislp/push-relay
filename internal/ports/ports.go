@@ -86,14 +86,23 @@ type KeySource interface {
 //
 //   - core.Accepted(): the provider took the push;
 //   - core.TokenInvalid(): the provider no longer knows the token;
-//   - core.RateLimited(d): the provider asked the relay to slow down;
+//   - core.RateLimited(d) with d >= 0: the provider asked the relay to slow down;
 //   - core.Unavailable(handedOff): the provider could not take the push;
-//   - core.Rejected(core.ReasonTooLarge) or core.Rejected(core.ReasonBadBody): the payload
-//     the gateway built from the push exceeds the provider's limit or is not one the
-//     provider accepts.
+//   - core.Rejected(reason) with one of the reasons of GatewayRefusals.
 //
-// Any other result, a zero Result included, is treated by the caller as
-// core.Unavailable(true): a gateway must not invent a ticket or clock verdict.
+// A gateway's rejected is always "not delivered": either the gateway refused the push
+// before it sent anything (its own check of the push found a defect), or the provider
+// answered that it did not take the push because of a defect of the push. It is never a
+// verdict on the ticket, the signature, the clock or a registration. The reasons are
+// those that describe the push as it was handed over: too_large, malformed, bad_body,
+// bad_state, event_not_allowed, bad_delivery, bad_id, bad_token, bad_platform,
+// bad_environment, type_not_allowed and urgency_not_allowed. The caller passes them on
+// unchanged, so a server sees which part of its push to fix.
+//
+// Any other result, a zero Result included, and any other reason is treated by the
+// caller as core.Unavailable(true): a gateway must not invent a ticket or clock
+// verdict, and a result outside this list means the gateway misbehaved, so the push may
+// be on its way.
 //
 // The handed_off guarantee. core.Unavailable(handedOff) tells the server whether it
 // may retry. An implementation MUST set handedOff to true as soon as any byte of the
@@ -111,6 +120,26 @@ type KeySource interface {
 type PushGateway interface {
 	// Deliver sends the push.
 	Deliver(ctx context.Context, push core.Push) (core.Result, error)
+}
+
+// GatewayRefusals returns the reasons with which a PushGateway may return a rejected
+// result (see PushGateway). It is the one place the list exists in code: the
+// application layer enforces it and the adapters are tested against it.
+func GatewayRefusals() []core.Reason {
+	return []core.Reason{
+		core.ReasonTooLarge,
+		core.ReasonMalformed,
+		core.ReasonBadBody,
+		core.ReasonBadState,
+		core.ReasonEventNotAllowed,
+		core.ReasonBadDelivery,
+		core.ReasonBadID,
+		core.ReasonBadToken,
+		core.ReasonBadPlatform,
+		core.ReasonBadEnvironment,
+		core.ReasonTypeNotAllowed,
+		core.ReasonUrgencyNotAllowed,
+	}
 }
 
 // AppIdentity is what a device proof is checked against: the identity of the app

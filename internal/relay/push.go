@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 
 	"github.com/lukislp/push-relay/internal/core"
 	"github.com/lukislp/push-relay/internal/ports"
@@ -63,21 +64,23 @@ func (p *Push) Run(ctx context.Context, signature string, body []byte) core.Resu
 		return core.Unavailable(false)
 	}
 	res, err := gw.Deliver(ctx, push)
-	if err != nil || !gatewayMayReturn(res) {
+	if err != nil || !GatewayMayReturn(res) {
 		return core.Unavailable(true)
 	}
 	return res
 }
 
-// gatewayMayReturn reports whether res is a verdict a gateway is allowed to give.
-func gatewayMayReturn(res core.Result) bool {
+// GatewayMayReturn reports whether res is a verdict a gateway is allowed to give: the
+// list of ports.PushGateway, enforced here and nowhere else. A rejected result is
+// allowed only with a reason of ports.GatewayRefusals and always means "not delivered".
+func GatewayMayReturn(res core.Result) bool {
 	switch res.Code {
 	case core.ResultAccepted, core.ResultTokenInvalid, core.ResultUnavailable:
 		return true
 	case core.ResultRateLimited:
 		return res.RetryAfter >= 0
 	case core.ResultRejected:
-		return res.Reason == core.ReasonTooLarge || res.Reason == core.ReasonBadBody
+		return slices.Contains(ports.GatewayRefusals(), res.Reason)
 	default:
 		return false
 	}

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -76,6 +77,35 @@ func New(cfg Config, keys KeySource, clock Clock, opts Options) (*Gateway, error
 		g.envs[env] = st
 	}
 	return g, nil
+}
+
+// KeyTypes returns the key types the gateway asks its key source for: one per environment it
+// serves. The wiring checks them against the key types a function is allowed to read.
+func (g *Gateway) KeyTypes() []string {
+	var out []string
+	for _, env := range g.cfg.Environments {
+		if env == core.EnvDevelopment {
+			out = append(out, KeyTypeDevelopment)
+		} else {
+			out = append(out, KeyTypeProduction)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Ready reports whether the gateway can sign for every environment it serves: it obtains a
+// provider token for each (the key is read, parsed and used to sign), which calls no
+// provider and sends nothing. A non-nil error means "not ready"; it names nothing secret.
+func (g *Gateway) Ready(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, g.cfg.Timeouts.Overall)
+	defer cancel()
+	for _, env := range g.cfg.Environments {
+		if _, err := g.envs[env].tokens.current(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // newClient builds the HTTP client of one environment.

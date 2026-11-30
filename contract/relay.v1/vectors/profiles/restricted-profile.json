@@ -5,7 +5,14 @@
       "team_id": "ABCDE12345",
       "bundle_id": "org.example.app",
       "environments": ["production"],
-      "attest_environment": "production"
+      "attest_environment": "production",
+      "delivery_settings": {
+        "fallback_body_key": "push.fallback.body",
+        "activity_title_key_prefix": "activity.",
+        "activity_title_key_suffix": ".title",
+        "activity_body_key_prefix": "activity.",
+        "activity_body_key_suffix": ".body"
+      }
     }
   },
   "types": ["alert", "background", "liveactivity"],

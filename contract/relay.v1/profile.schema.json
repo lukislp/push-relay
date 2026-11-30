@@ -21,7 +21,14 @@
             "team_id": { "type": "string", "pattern": "^[A-Z0-9]{10}$" },
             "bundle_id": { "type": "string", "pattern": "^[A-Za-z0-9.-]{1,155}$" },
             "environments": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["production", "development"] } },
-            "attest_environment": { "enum": ["production", "development"] }
+            "attest_environment": { "enum": ["production", "development"] },
+            "delivery_settings": {
+              "description": "Settings for the adapter that delivers pushes of this platform: a flat map of names to strings. The relay's core checks only the shape (at most 16 entries, a name of 1 to 32 characters of a-z, 0-9 and underscore starting with a letter, a value of 1 to 128 printable ASCII characters without a space) and hands the map to the adapter unread. The adapter defines which names it knows and which it needs, and refuses to start with a name it does not know or without one it needs.",
+              "type": "object",
+              "maxProperties": 16,
+              "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+              "additionalProperties": { "type": "string", "pattern": "^[!-~]{1,128}$" }
+            }
           }
         }
       }

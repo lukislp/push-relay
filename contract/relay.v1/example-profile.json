@@ -5,7 +5,17 @@
       "team_id": "ABCDE12345",
       "bundle_id": "org.example.app",
       "environments": ["production", "development"],
-      "attest_environment": "production"
+      "attest_environment": "production",
+      "delivery_settings": {
+        "fallback_title_key": "push.fallback.title",
+        "fallback_body_key": "push.fallback.body",
+        "activity_attributes_type": "ExampleActivityAttributes",
+        "activity_title_key_prefix": "activity.",
+        "activity_title_key_suffix": ".title",
+        "activity_body_key_prefix": "activity.",
+        "activity_body_key_suffix": ".body",
+        "activity_alert_sound": "alert.caf"
+      }
     }
   },
   "types": ["alert", "background", "liveactivity"],
