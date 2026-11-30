@@ -190,8 +190,8 @@ func (g *Gateway) Deliver(ctx context.Context, p core.Push) (core.Result, error)
 		case tokenRenew:
 			if tok, err = st.tokens.replace(ctx, tok.value); err != nil {
 				// The first request did reach the provider (it refused the token), so this is
-					// not a "nothing sent" case: the safe reading, as before this rule existed.
-					return core.Unavailable(true), nil
+				// not a "nothing sent" case: the safe reading, as before this rule existed.
+				return core.Unavailable(true), nil
 			}
 		case tokenReconnect:
 			st.newConnections()
