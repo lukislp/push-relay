@@ -17,10 +17,16 @@
     packages.lock.json next to every project. Locally a plain `dotnet restore` refreshes it after a
     package change; on CI (GitHub Actions sets CI=true) restore fails instead of updating it, so a
     moved or re-published package version can never change what gets built.
+
+    The lock is not enforced when a runtime identifier is set. The lock files here are written
+    without one, and a project of another repository that references the library and is published
+    for a runtime (`dotnet publish -r linux-x64`) passes that identifier down to this restore, which
+    a locked restore then refuses (NU1004). That consumer pins the library's packages through its
+    own lock file, which lists them as transitive dependencies.
   -->
   <PropertyGroup>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+    <RestoreLockedMode Condition="'$(CI)' == 'true' and '$(RuntimeIdentifier)' == '' and '$(RuntimeIdentifiers)' == ''">true</RestoreLockedMode>
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <NuGetAuditLevel>low</NuGetAuditLevel>
