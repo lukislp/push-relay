@@ -4,28 +4,39 @@ This page describes the code layout and the two guards that keep it honest. The 
 the layout, and the `relay.v1` contract, are in
 [ADR 0001](adr/0001-relay-architecture-and-contract.md); this page does not repeat them.
 
-## The three layers
+## The layers
 
 ```
 cmd/relay                 wiring only: reads configuration, builds adapters, starts the server
 internal/core             the domain: no I/O, standard library only, no app or provider names
-internal/ports            interfaces (Clock, KeySource, PushGateway, AttestationVerifier)
-internal/adapters/...     implementations of ports and entry points (httpserver today)
+internal/ports            interfaces (Clock, KeySource, PushGateway, AttestationVerifier) and their plain types
+internal/relay            the application layer: the use cases; imports core and ports only
+internal/adapters/...     implementations of ports and entry points (httpserver, keys, system)
 ```
 
 Dependencies point inwards only:
 
 - **Core** is the middle of the onion. It imports the standard library and nothing else, so it
   can be tested without a network, a clock or a key.
-- **Ports** state what the core needs from the outside as interfaces. They may use core types
-  (for example `core.DeliveryResult`) and the standard library, and nothing else. Every method
-  set is provisional until the ADR is accepted.
-- **Adapters** implement ports (a push gateway, a key source, an attestation verifier) or expose
-  the relay (the HTTP server). They may import core, ports and any SDK they need.
-- **`cmd/relay`** is the only place that knows which adapters exist.
+- **Ports** state what the application layer needs from the outside as interfaces. They may use
+  core types (for example `core.Push` and `core.Result`) and the standard library, and nothing
+  else. Randomness is not a port: it is an `io.Reader` handed in at wiring.
+- **Relay** (`internal/relay`) is the application layer. Each use case is a small type with one
+  method: `Challenge.Issue`, `Register.Run` (first registration and renewal), `Push.Run`,
+  `AppInfo.Get`, `Health.Check`. It combines the domain with the ports, builds the key rings from
+  a `KeySource` (the highest kid in byte order signs, the cache refreshes on an interval and keeps
+  the last good ring when a refresh fails), selects the gateway and the verifier of a platform from
+  a registry, and turns every outcome into a typed `core.Result`. It imports the standard library,
+  the core and the ports, and it knows no app and no provider: whatever differs per app comes from
+  the profile.
+- **Adapters** implement ports (a key source, later a push gateway and an attestation verifier) or
+  expose the relay (the HTTP server). They may import core, ports, the application layer and any SDK
+  they need. No adapter imports another.
+- **`cmd/relay`** is the only place that knows which adapters exist. It reads the configuration,
+  chooses a key source, and registers the gateways and verifiers that are compiled in (none yet).
 
 An app-specific need becomes a profile field any app could use, or a new adapter behind an
-existing port. It never becomes a branch in the core.
+existing port. It never becomes a branch in the core or in the application layer.
 
 ## The two guards
 
@@ -33,31 +44,39 @@ Both run in the required check `lint` or `test`, so a violation cannot merge.
 
 ### 1. Import rules (`golangci-lint` with `depguard`, and a Go test)
 
-[`.golangci.yml`](../.golangci.yml) has two strict depguard rules:
+[`.golangci.yml`](../.golangci.yml) has three strict depguard rules:
 
 | Package | May import |
 | --- | --- |
 | `internal/core` | the standard library only (`$gostd`) |
 | `internal/ports` | the standard library and `internal/core` |
+| `internal/relay` | the standard library, `internal/core` and `internal/ports` |
 
 "Strict" means an allow list: anything not listed fails, so an adapter, a cloud SDK or a provider
-SDK is rejected without having to name it. The same two rules are repeated as plain Go tests in
+SDK is rejected without having to name it. The rules cover test files too, so a fake in a test
+cannot smuggle an adapter in. The same rules are repeated as plain Go tests in
 [`internal/architecture`](../internal/architecture/architecture_test.go), which parse the imports
 of every file, so `go test ./...` fails on a violation even where the linter is not installed.
 
-### 2. No app ids or provider names in the core
+### 2. No app ids or provider names in the core and the application layer
 
-The same test package scans every Go file in `internal/core` (tests included) for the whole
-words `studyatrium`, `mowdeck`, `apns`, `fcm`, `aws`, `lambda` and `cloudflare`, ignoring case,
-and fails on a hit. The scanner has its own test with positive and negative samples, and the
-test fails if `internal/core` has no Go files, so the guard cannot pass by checking nothing.
+The same test package scans every Go file in `internal/core` and `internal/relay` (tests included)
+for the whole words `studyatrium`, `mowdeck`, `apns`, `fcm`, `aws`, `lambda` and `cloudflare`,
+ignoring case, and fails on a hit. The scanner has its own test with positive and negative samples,
+and the test fails if a directory has no Go files, so the guard cannot pass by checking nothing.
 
-If a word is legitimately needed in the core, the design is wrong: move it to configuration or to
-an adapter.
+If a word is legitimately needed in the core or the application layer, the design is wrong: move it
+to configuration or to an adapter.
 
 ## Tests
 
-- Table tests for core types, next to the code.
-- Adapters are tested through `net/http/httptest`, with no network.
+- Table tests for core types and for every use case, next to the code, with fakes of the ports
+  that live in test files only.
+- Adapters are tested through `net/http/httptest`, with no network, and the key sources against a
+  temporary directory and a fake environment.
+- [`internal/e2e`](../internal/e2e) starts the two functions (`register` and `push`) as real HTTP
+  servers on loopback sockets, built from the real handlers and use cases, with fakes only for the
+  gateway, the verifier, the clock, the randomness and the key store. It holds the end-to-end flow,
+  the security tests and the privacy tests that back [`privacy-claims.md`](privacy-claims.md).
 - Every adapter of a port will have to pass that port's contract tests (ADR 0001, section 2);
-  the first ones arrive with the first real adapters.
+  the key sources pass theirs here, the gateway and the verifier will with their adapters.

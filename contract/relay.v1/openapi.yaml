@@ -14,6 +14,12 @@ info:
     Conventions: `b64` is base64url without padding. Times are Unix seconds. Once the relay's core has run
     it answers `200` with a typed result (see `Result`); the answer to an envelope that is wrong is still a
     `200` with `result` other than `accepted`.
+
+    The split between the two kinds of answer is the same for the relay and the edge worker (README, section
+    7.3): a decision the core would make is `200` with a typed result, an oversized body included
+    (`rejected` / `too_large`); a request that is not a call of the contract at all (unknown route, wrong
+    method, wrong content type, an unreadable body) is refused with a real HTTP status (400, 404, 405, 415)
+    and no body (see `TransportRefusal`). The edge also answers `429` and `503` typed results of its own.
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -35,6 +41,7 @@ paths:
         used inside the hash that an attestation or assertion covers (README, section 4.2).
       requestBody:
         required: false
+        description: No body, or `{}`. The body is at most 1024 bytes (a larger one is `rejected` / `too_large`).
         content:
           application/json:
             schema:
@@ -42,11 +49,17 @@ paths:
               additionalProperties: false
       responses:
         "200":
-          description: A fresh challenge.
+          description: A fresh challenge, or a typed `unavailable` when no challenge key is available.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Challenge"
+                oneOf:
+                  - $ref: "#/components/schemas/Challenge"
+                  - $ref: "#/components/schemas/Result"
+        "400":
+          $ref: "#/components/responses/TransportRefusal"
+        "415":
+          $ref: "#/components/responses/TransportRefusal"
         "429":
           $ref: "#/components/responses/EdgeLimit"
   /v1/register:
@@ -55,25 +68,30 @@ paths:
       operationId: register
       summary: Register a device, or renew its ticket.
       description: |
-        The body is at most 4096 bytes. The device's attestation (first registration) or assertion (renewal)
-        covers `SHA-256(challenge || 0x0A || exact body bytes)`. How the challenge and the attestation travel
-        with the request (headers or members) is not decided in this draft; it belongs with the attestation
-        adapter, which is not part of this contract version.
+        The body is a wrapper of at most 16384 bytes (README, section 4.1; a larger body is `rejected` / `too_large`). `request` holds the exact bytes of
+        the registration document (`Registration`, at most 4096 bytes once decoded), base64url encoded; the
+        device's attestation (first registration) or assertion (renewal) covers
+        `SHA-256(challenge || 0x0A || decoded request bytes)`. Exactly one of `attestation` and `assertion`
+        is present, and it matches whether the registration carries a previous `ticket`.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/Registration"
+              $ref: "#/components/schemas/RegisterRequest"
       responses:
         "200":
-          description: A ticket and a device reference, or a typed refusal.
+          description: A ticket, a device reference and the ticket's expiry, or a typed refusal.
           content:
             application/json:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/RegistrationAccepted"
                   - $ref: "#/components/schemas/Result"
+        "400":
+          $ref: "#/components/responses/TransportRefusal"
+        "415":
+          $ref: "#/components/responses/TransportRefusal"
         "429":
           $ref: "#/components/responses/EdgeLimit"
   /v1/push:
@@ -105,6 +123,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Result"
+        "400":
+          $ref: "#/components/responses/TransportRefusal"
+        "415":
+          $ref: "#/components/responses/TransportRefusal"
         "429":
           $ref: "#/components/responses/EdgeLimit"
         "5XX":
@@ -118,8 +140,9 @@ paths:
       operationId: getApp
       summary: Public facts about an app instance.
       description: |
-        Lets a client check that it talks to the relay of the app it expects. Holds nothing secret: the app id
-        and the contract version. The profile itself is not served.
+        Lets a client check that it talks to the relay of the app it expects, and learn what a valid request
+        for this app looks like. It is the public part of the profile and holds nothing secret: no key, no team
+        identifier, no bundle identifier. The profile document itself is not served.
       parameters:
         - name: app_id
           in: path
@@ -135,15 +158,18 @@ paths:
               schema:
                 $ref: "#/components/schemas/AppInfo"
         "404":
-          description: This instance does not serve that app.
+          $ref: "#/components/responses/TransportRefusal"
   /healthz:
     get:
       tags: [operations]
       operationId: health
-      summary: Liveness, for monitoring.
+      summary: Liveness and a coarse readiness, for monitoring.
+      description: |
+        Calls no provider and names no key. `degraded` means a key ring could not be refreshed and the instance
+        serves with the last good ring; `unavailable` means there is no profile or a key ring was never loaded.
       responses:
         "200":
-          description: The instance is running.
+          description: The instance is running and can do its work.
           content:
             application/json:
               schema:
@@ -151,10 +177,26 @@ paths:
                 required: [status]
                 properties:
                   status:
-                    const: ok
+                    enum: [ok, degraded]
+                additionalProperties: false
+        "503":
+          description: The instance is running but cannot do its work.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    const: unavailable
                 additionalProperties: false
 components:
   responses:
+    TransportRefusal:
+      description: |
+        A request that is not a call of the contract: unknown route (404), wrong method (405, with `Allow`),
+        wrong content type (415), a body that cannot be read (400). A real status and no body, because the
+        contract has no typed result for it (README section 7.3). The edge worker answers the same way.
     EdgeLimit:
       description: The edge worker's per-address limit (not a typed result; approximate, about the stated rate).
       headers:
@@ -176,8 +218,39 @@ components:
           maxLength: 256
           description: "`c1.<kid>.<b64(nonce || expiry)>.<b64(HMAC)>`"
           pattern: "^c1\\.[A-Za-z0-9_-]{1,16}\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+    RegisterRequest:
+      type: object
+      description: |
+        The wrapper of POST /v1/register (README, section 4.1). Exactly one of `attestation` and `assertion`
+        (a schema cannot say that the choice must match `ticket` in the registration inside `request`).
+      required: [challenge, request]
+      additionalProperties: false
+      properties:
+        challenge:
+          type: string
+          maxLength: 256
+          pattern: "^c1\\.[A-Za-z0-9_-]{1,16}\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+        request:
+          type: string
+          description: "`b64` of the exact bytes of a `Registration` document, 1 to 4096 bytes once decoded."
+          maxLength: 5462
+          pattern: "^[A-Za-z0-9_-]+$"
+        attestation:
+          type: string
+          description: "`b64` of the attestation object of a first registration, 1 to 8192 bytes once decoded."
+          maxLength: 10923
+          pattern: "^[A-Za-z0-9_-]+$"
+        assertion:
+          type: string
+          description: "`b64` of the assertion of a renewal, 1 to 2048 bytes once decoded."
+          maxLength: 2731
+          pattern: "^[A-Za-z0-9_-]+$"
+      oneOf:
+        - required: [attestation]
+        - required: [assertion]
     Registration:
       type: object
+      description: The registration document. On the wire it travels as the `request` member of `RegisterRequest`.
       required: [app, platform, env, token, types, server_id]
       additionalProperties: false
       properties:
@@ -207,7 +280,7 @@ components:
           description: The previous ticket, on renewal.
     RegistrationAccepted:
       type: object
-      required: [result, ticket, device_ref]
+      required: [result, ticket, device_ref, expires_at]
       additionalProperties: false
       properties:
         result:
@@ -218,16 +291,79 @@ components:
         device_ref:
           type: string
           pattern: "^[A-Za-z0-9_-]{43}$"
+        expires_at:
+          type: integer
+          description: Expiry of the ticket, Unix seconds.
     Envelope:
       $ref: "envelope.schema.json"
     Result:
       $ref: "result.schema.json"
+    Field:
+      type: object
+      description: One field of a field specification (README, section 6.4), as in the profile document.
+      required: [name, kind, required]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        kind: { enum: [integer, number, boolean, enum, free_text] }
+        required: { type: boolean }
+        min: { type: number }
+        max: { type: number }
+        values: { type: array, items: { type: string } }
+        max_length: { type: integer }
     AppInfo:
       type: object
-      required: [app_id, contract]
+      description: The public part of the profile (README, section 7.4). No key, team identifier or bundle identifier.
+      required: [app_id, contract, platforms, types, urgency, limits]
       additionalProperties: false
       properties:
         app_id:
           type: string
         contract:
           const: relay.v1
+        platforms:
+          type: object
+          additionalProperties:
+            type: object
+            required: [environments]
+            additionalProperties: false
+            properties:
+              environments:
+                type: array
+                items: { enum: [production, development] }
+        types:
+          type: array
+          items: { enum: [alert, background, liveactivity] }
+        urgency:
+          type: array
+          items: { enum: [normal, time_sensitive, critical] }
+        limits:
+          type: object
+          additionalProperties:
+            type: object
+            required: [requests, window_seconds]
+            additionalProperties: false
+            properties:
+              requests: { type: integer }
+              window_seconds: { type: integer }
+        liveactivity:
+          type: object
+          required: [state, free_text_fields, push_to_start, alert_keys]
+          additionalProperties: false
+          properties:
+            state:
+              type: array
+              items: { $ref: "#/components/schemas/Field" }
+            free_text_fields:
+              type: array
+              items: { type: string }
+            push_to_start:
+              type: boolean
+            attributes:
+              type: array
+              description: Present when `push_to_start` is true.
+              items: { $ref: "#/components/schemas/Field" }
+            alert_keys:
+              type: object
+              description: Localisation keys with the number of numeric arguments each takes.
+              additionalProperties: { type: integer }

@@ -52,7 +52,8 @@ Everything below is proposed by this ADR and open to review.
 cmd/relay                 wiring only
 internal/core             domain: profiles, tickets, envelopes, results (no I/O)
 internal/ports            Clock, KeySource, PushGateway, AttestationVerifier
-internal/adapters/...     httpserver, apns, appattest, keys (ssm, env, file)
+internal/relay            application layer: the use cases (challenge, register, push, app info, health)
+internal/adapters/...     httpserver, system, keys (env, file; ssm later), apns and appattest later
 contract/                 relay.v1 (OpenAPI, JSON Schema, test vectors)
 clients/                  server and app client libraries
 infra/                    OpenTofu modules, one per runtime
@@ -66,6 +67,10 @@ Rules, enforced in CI:
    or a provider SDK.
 3. `internal/core` contains no app id and no provider name.
 4. Every adapter of a port passes that port's contract tests.
+5. `internal/relay`, the application layer, imports the standard library,
+   `internal/core` and `internal/ports` and nothing else, and contains no app id
+   and no provider name either. It combines the domain with the ports; the
+   adapters are wired to it in `cmd/relay` only.
 
 An app-specific need becomes a profile field any app could use, or a new
 adapter behind an existing port. It never becomes a branch in the core.
@@ -144,6 +149,15 @@ attests again.
 Because the hash covers the whole body, a captured attestation or assertion
 cannot be reused for another push token or another server.
 
+On the wire, `POST /v1/register` carries a JSON wrapper: the challenge, the
+registration as the base64url of its exact bytes, and the attestation or the
+assertion. An attestation object is several kilobytes and does not fit the
+header limits of the runtimes; the hash is taken over the decoded registration
+bytes, so "exact bytes, never re-serialised" holds. In a renewal the token and
+the `server_id` may differ from the old ticket's; the attested key is the old
+ticket's and the assertion must verify against it. The contract README,
+sections 4.1 to 4.4, specifies it.
+
 Accepted limit: the assertion counter cannot be tracked without a store. A
 replay is bounded by the five-minute challenge and yields a ticket for the
 same token and server.
@@ -213,7 +227,11 @@ adding a second.
 
 ### Results
 
-Once the core ran, the relay answers `200` with a typed result.
+Once the core ran, the relay answers `200` with a typed result; an oversized
+body is `rejected` / `too_large`, as the core says it. A request that is not a
+call of the contract at all (unknown route, wrong method, wrong content type, a
+body that cannot be read) gets a real HTTP status and no body. The edge worker
+splits its answers the same way (contract README, section 7.3).
 
 | Result | Meaning | Server action |
 | --- | --- | --- |
