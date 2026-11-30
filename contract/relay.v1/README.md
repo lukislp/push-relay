@@ -13,7 +13,7 @@ tested against the vectors and against nothing else.
 | File | What it is |
 | --- | --- |
 | `README.md` | This text. |
-| [`openapi.yaml`](openapi.yaml) | The five endpoints, request and response schemas (draft). |
+| [`openapi.yaml`](openapi.yaml) | The five endpoints, request and response schemas, and the transport refusals (draft). |
 | [`envelope.schema.json`](envelope.schema.json) | JSON Schema of the push envelope (structure only; see "What the schemas do not say"). |
 | [`result.schema.json`](result.schema.json) | JSON Schema of the typed results. |
 | [`profile.schema.json`](profile.schema.json) | JSON Schema of an app profile. |
@@ -110,7 +110,32 @@ Vectors: `vectors/challenge.json`.
 
 ### 4.1 Request
 
-`POST /v1/register`. The body is a JSON object (at most 4096 bytes):
+`POST /v1/register`. The body is a JSON **wrapper** of at most **16384 bytes** that carries the challenge,
+the registration and the device's proof:
+
+```json
+{ "challenge": "c1.…", "request": "<b64 of the exact registration bytes>", "attestation": "<b64>" }
+{ "challenge": "c1.…", "request": "<b64 of the exact registration bytes>", "assertion": "<b64>" }
+```
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `challenge` | string | A challenge as `POST /v1/challenge` issued it (section 3). |
+| `request` | `b64` | The registration document below, as the exact bytes the device hashed: 1 to 4096 bytes once decoded. |
+| `attestation` | `b64` | The attestation object of a **first registration**: 1 to 8192 bytes once decoded. |
+| `assertion` | `b64` | The assertion of a **renewal**: 1 to 2048 bytes once decoded. |
+
+Exactly one of `attestation` and `assertion` is present, and it matches the registration: a registration that
+carries a previous `ticket` needs an `assertion`, one without needs an `attestation`; anything else is
+`rejected` / `malformed`. The wrapper follows the JSON rules of section 1 (no duplicate or unknown member, no
+`null`). An over-long member is `rejected` / `too_large`, a member that is not strict `b64` is `malformed`.
+
+Why a wrapper and not headers: an attestation object is several kilobytes, more than the header limits of the
+runtimes this contract has to fit. Why the registration travels as `b64` of its exact bytes: the proof covers
+those bytes (section 4.2), and a JSON string that is encoded and decoded again is not guaranteed to keep them.
+The relay decodes `request` and hashes the decoded bytes; it never re-serialises them.
+
+The registration document, the decoded `request`, is a JSON object of at most 4096 bytes:
 
 | Member | Type | Meaning |
 | --- | --- | --- |
@@ -130,27 +155,62 @@ The device proves itself with an attestation (first registration on an install) 
 Both cover
 
 ```
-hash = SHA-256( challenge string bytes || 0x0A || exact request body bytes )
+hash = SHA-256( challenge string bytes || 0x0A || exact registration bytes )
 ```
 
-The challenge is the string exactly as the relay issued it and the body is the byte sequence exactly as
-sent. Nothing is re-serialised or canonicalised: both sides hash the bytes they have. Because the hash
-covers the whole body, a captured attestation cannot be used for another token, type list or server.
+The challenge is the string exactly as the relay issued it and the registration is the byte sequence
+exactly as the device encoded it into `request`, that is the **decoded** `request`, not the wrapper. Nothing
+is re-serialised or canonicalised: both sides hash the bytes they have. Because the hash covers the whole
+registration, a captured attestation cannot be used for another token, type list or server.
 
 *ADR 0001 says `canonical(body)`. This is the refinement: with exact bytes there is no canonical form to
 agree on.*
 
 Verifying the attestation or assertion itself is provider-specific and is not part of this contract's
-core; the relay does it in an adapter. A relay MUST verify, before issuing a ticket: the challenge (section
-3), then the attestation or assertion over `hash`, then the request body against the profile (4.1).
+core; the relay does it in an adapter. A relay MUST verify, before issuing a ticket, in this order and
+answering the first failure: the wrapper (4.1), the challenge (section 3: `bad_challenge`, or
+`challenge_expired` for an authentic challenge past its lifetime), the registration against the profile
+(4.1), then the proof over `hash` (`bad_attestation` or `bad_assertion`). A relay issues a ticket only after
+that proof verified in the same request; nothing is stored, and a proof it could not decide on (the
+verifier's trust anchors were unavailable, say) is `unavailable` with `handed_off` false, never a ticket.
 
-Vectors: `vectors/registration.json` (`parse` and `hash`).
+Vectors: `vectors/registration.json` (`parse` and `hash`), `vectors/register_request.json` (the wrapper).
 
 ### 4.3 Renewal
 
-A renewal carries the old ticket and an assertion made with the attested key inside it. A ticket expired by
-at most 60 days is still renewable; beyond that the app attests again. The relay answers a renewal with a new
-ticket for the same token, server and attested key, with a new lifetime.
+A renewal carries the old ticket in the registration and an assertion made with the attested key inside it.
+The old ticket must open, be renewable (valid, or expired by at most 60 days: beyond that the app attests
+again) and be for the same app, platform and environment as the request; any other case is `ticket_invalid`,
+without saying which. The relay then verifies the assertion against the attested key inside the old ticket
+(`bad_assertion` if it does not verify) and answers a new ticket with a new lifetime.
+
+**What may change in a renewal.** The `token` and the `server_id` of the registration may differ from the old
+ticket's: a device gets a new token, and the app may switch servers. The attested key may not: the new ticket
+carries the same key as the old one, taken from the old ticket, never from the request.
+
+### 4.4 Answer
+
+A successful registration or renewal answers `200` with
+
+```json
+{ "result": "accepted", "ticket": "t1.…", "device_ref": "…", "expires_at": 1798059000 }
+```
+
+`ticket` is the sealed ticket (section 5), `device_ref` the device reference of its server and token, and
+`expires_at` the ticket's expiry in Unix seconds. Nothing else is returned, and no member of the request is
+repeated. Every other outcome is a typed result (section 7); the table shows which step yields which.
+
+| Step | Failure | Answer |
+| --- | --- | --- |
+| wrapper | too large, not JSON, duplicate or unknown member, a missing member, not strict `b64`, both or neither proof | `rejected` / `too_large`, `malformed`, `duplicate_key`, `unknown_field` |
+| challenge | malformed, unknown key, not authentic | `rejected` / `bad_challenge` |
+| challenge | authentic but expired | `rejected` / `challenge_expired` |
+| registration | any member invalid for the profile | `rejected` with the reasons of 4.1 |
+| registration | a previous ticket without an assertion, or none with one | `rejected` / `malformed` |
+| renewal ticket | cannot be opened, not renewable, other app, platform or environment | `ticket_invalid` |
+| proof | attestation does not verify | `rejected` / `bad_attestation` |
+| proof | assertion does not verify | `rejected` / `bad_assertion` |
+| any | key ring not available, no verifier for the platform, verifier could not decide | `unavailable`, `handed_off` false |
 
 Accepted limit (ADR 0001): without a store the assertion counter cannot be tracked. A replay is bounded by
 the five-minute challenge and yields a ticket for the same token and server.
@@ -349,6 +409,9 @@ Vectors: `vectors/signature.json` (steps 1 to 3 on their own), `vectors/envelope
 ## 7. Results
 
 Once the relay's core has run, it answers `200` with a typed result, a JSON object with the member `result`.
+A request that is not a call of the contract at all is refused with a real HTTP status and no body, and the edge
+worker adds two typed results with a real status (section 7.3). So a `200` always carries the verdict of the
+relay's core, and any other status means the request was not looked at.
 
 | `result` | Meaning | Extra members | What a server does |
 | --- | --- | --- | --- |
@@ -381,6 +444,10 @@ Once the relay's core has run, it answers `200` with a typed result, a JSON obje
 | `bad_state` | A Live Activity `state` or `attributes` violates the field specification. |
 | `event_not_allowed` | The Live Activity event is not allowed by the profile. |
 | `bad_platform`, `bad_environment`, `bad_token`, `bad_server_id`, `bad_ticket` | A registration member is invalid or not accepted by the profile. |
+| `bad_challenge` | The challenge of a registration is malformed, names an unknown key or is not authentic. |
+| `challenge_expired` | The challenge is authentic but past its lifetime: ask for a new one. |
+| `bad_attestation` | The attestation of a first registration does not verify. |
+| `bad_assertion` | The assertion of a renewal does not verify. |
 
 **7.2 Retry rules for servers** (ADR 0001, section 9).
 
@@ -394,6 +461,50 @@ Once the relay's core has run, it answers `200` with a typed result, a JSON obje
   than 200): the push may be on its way. An **`alert` MUST NOT be retried** in that case: it could show twice.
   A `background` or `liveactivity` push is idempotent and MAY be retried with backoff.
 - The relay is best effort and has no SLA.
+
+**7.3 Two kinds of answer.** The relay and the edge worker split their answers the same way, so a server
+sees one contract whichever side answered.
+
+1. *A decision the relay's core would make* is a typed result with HTTP `200` and the JSON of this section.
+   That includes an oversized body: a body over the cap of its route (below) is `rejected` / `too_large`,
+   exactly what the core says about an oversized envelope or wrapper, and nothing is read once the declared
+   length already exceeds the cap. Two typed results of the edge carry a real status because they describe
+   the edge, not the request: `rate_limited` (`429`, with `Retry-After`) and `unavailable` (`503`).
+2. *A request that is not a call of the contract at all* gets a real HTTP status and **no body**, because
+   the contract has no result for it. The relay gives these:
+
+   | Status | Cause |
+   | --- | --- |
+   | 400 | The body could not be read, or `POST /v1/challenge` carries a body other than none or `{}`. |
+   | 404 | No such route on this function: another path, another function's route, another app id. |
+   | 405 | The route exists for another method; the `Allow` header names it. |
+   | 415 | `POST` without exactly one `Content-Type` of `application/json` (`charset=utf-8` is allowed). |
+
+   The edge worker gives `403` (plain http, a denied server), `404` and `405` in the same form.
+
+A server reads every answer other than `200` as "no answer" (7.2): the safe reading for both. A `5xx` is
+never a verdict of the relay's core; the relay itself uses it only for a fault inside the process, with the
+body `{"result":"unavailable","handed_off":true}`: the push may be on its way.
+
+Body caps: `POST /v1/push` 8192 bytes, `POST /v1/register` 16384, `POST /v1/challenge` 1024. The edge worker
+and the relay use the same figures. The relay reads a body only through a reader that stops at the cap.
+
+Responses of the relay carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and
+`Content-Type: application/json` when there is a body. No response repeats a token, a ticket, a key or any
+member of the request.
+
+**7.4 The other endpoints.**
+
+- `POST /v1/challenge` answers `200` with `{"challenge":"c1.…"}`, or a typed `unavailable` when no challenge
+  key is available.
+- `GET /v1/apps/{app_id}` answers `200` with the public part of the profile of the app the instance serves:
+  `app_id`, `contract`, the accepted environments per platform, the allowed `types` and `urgency` levels, the
+  `limits` and, when the profile has one, the `liveactivity` settings (field specifications, free-text
+  fields, whether push-to-start is on, the alert keys with their argument counts). It holds no key, no team
+  identifier and no bundle identifier. Any other app id is a `404` without a body (7.3).
+- `GET /healthz` answers `{"status":"ok"}`, `{"status":"degraded"}` (a key ring could not be refreshed; the
+  instance serves with the last good ring) with `200`, or `{"status":"unavailable"}` with `503` (no profile, or
+  a key ring that was never loaded). It calls no provider and names no key.
 
 Vectors: the `result` objects inside `vectors/*.json` are the exact JSON the relay writes.
 
@@ -444,7 +555,7 @@ Vectors: `vectors/content.json`, including cases that MUST fail to decrypt.
 
 ## 10. Test vectors
 
-`vectors/` holds eight files, each readable without Go. Every one starts with a `warning` member: **every key,
+`vectors/` holds nine files, each readable without Go. Every one starts with a `warning` member: **every key,
 seed, token and nonce in them is TEST ONLY**, derived from a public label, and protects nothing.
 
 | File | Content |
@@ -455,6 +566,7 @@ seed, token and nonce in them is TEST ONLY**, derived from a public label, and p
 | `ticket.json` | Seal (fixed nonce, exact string and plaintext) and open (valid, expired, renewable or not, wrong ring, tampered, unknown kid, malformed). |
 | `device_ref.json` | Key, server id, token, expected reference; the same token under two servers and under two keys. |
 | `registration.json` | Registration bodies with the expected values or reasons, and the attestation hash. |
+| `register_request.json` | The body of `POST /v1/register` (section 4.1): wrappers with the decoded registration, the proof and the attestation hash, and the wrappers that are refused. |
 | `envelope.json` | Complete requests (host, signature header, body bytes, clock), with the expected neutral push or the expected result. Covers every row of 6.2 and pairs of flaws (`order_*`). |
 | `content.json` | Content encryption: key, nonce, plaintext, exact `e`; cases that must fail to decrypt; an input an encrypter must refuse. |
 
@@ -498,11 +610,14 @@ wrapper (`ProviderWrapperMargin`), checked by a test that computes the largest a
    second; `background` and `liveactivity` pushes are idempotent.
 4. *`delivery.urgency` is required.* An envelope without it is `malformed`; nothing defaults it to `normal`.
 5. *The Live Activity token is not bound to the ticket* (section 6.3).
-6. *Renewal.* Whether the token or `server_id` of a renewal may differ from the old ticket's is decided by the
-   registration use case, not by this contract's formats. Open until that change; the proposal is: the token may
-   change, `server_id` may change, the attested key MUST be the same and the assertion MUST verify against it.
-7. *Token syntax is a rule of the platform*, not of the relay: today `ios` tokens are hexadecimal (device tokens
+6. *Renewal.* Decided (section 4.3): the token and the `server_id` of a renewal may differ from the old ticket's,
+   the attested key is the same (it comes from the old ticket) and the assertion must verify against it. The
+   old ticket must be for the same app, platform and environment, and renewable.
+7. *Registration is not replay-proof inside the challenge window.* A captured registration with its challenge
+   and proof can be sent again until the challenge expires (five minutes); it yields a ticket for the same token
+   and server (ADR 0001, section 5). Nothing is stored, so nothing can say "this challenge was used".
+8. *Token syntax is a rule of the platform*, not of the relay: today `ios` tokens are hexadecimal (device tokens
    16 to 100 bytes, Live Activity tokens 16 to 128 bytes). A second platform adds a rule and changes no ticket,
    registration or envelope format. A platform without a rule has no valid token.
-8. *Ed25519 strictness.* A verifier MUST reject `S >= L` (the vector `malleated_s`). Other differences between
+9. *Ed25519 strictness.* A verifier MUST reject `S >= L` (the vector `malleated_s`). Other differences between
    libraries are not covered by this contract (section 6.1).
