@@ -1,0 +1,34 @@
+{
+  "app_id": "studyatrium",
+  "platforms": {
+    "ios": {
+      "team_id": "GAP8W46W8A",
+      "bundle_id": "app.studylife.mobile",
+      "environments": ["production"],
+      "attest_environment": "production",
+      "delivery_settings": {
+        "fallback_title_key": "push.fallback.title",
+        "fallback_body_key": "push.fallback.body"
+      }
+    }
+  },
+  "types": ["alert", "background", "liveactivity"],
+  "urgency": ["normal", "time_sensitive"],
+  "limits": {
+    "normal": { "requests": 60, "window_seconds": 60 },
+    "time_sensitive": { "requests": 30, "window_seconds": 60 }
+  },
+  "liveactivity": {
+    "state": [
+      { "name": "endsAt", "kind": "number", "required": true, "min": 0 },
+      { "name": "isBreak", "kind": "boolean", "required": true },
+      { "name": "isPaused", "kind": "boolean", "required": true },
+      { "name": "secondsLeft", "kind": "integer", "required": true, "min": 0, "max": 86400 },
+      { "name": "phaseTotalSeconds", "kind": "integer", "required": true, "min": 0, "max": 86400 },
+      { "name": "round", "kind": "integer", "required": true, "min": 0, "max": 1000 },
+      { "name": "totalRounds", "kind": "integer", "required": true, "min": 0, "max": 1000 }
+    ],
+    "free_text_fields": [],
+    "push_to_start": false
+  }
+}
