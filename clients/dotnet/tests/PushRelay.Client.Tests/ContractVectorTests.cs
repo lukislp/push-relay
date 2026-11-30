@@ -88,10 +88,14 @@ public class ContractVectorTests
 
             // The public path: the library builds the plaintext itself and takes the nonce from the source.
             using JsonDocument plain = JsonDocument.Parse(plaintext);
-            if (!plain.RootElement.TryGetProperty("title", out JsonElement title) || !plain.RootElement.TryGetProperty("id", out JsonElement envelopeId))
+            JsonElement envelopeId = plain.RootElement.GetProperty("id");
+            if (!plain.RootElement.TryGetProperty("title", out JsonElement title)
+                || !plain.RootElement.TryGetProperty("body", out _)
+                || plain.RootElement.EnumerateObject().Count() != 3)
             {
-                // The "maximum" vector has a body only; the library always writes title, body and id.
-                Assert.Equal("maximum", name);
+                // The library always writes title, body and id and nothing else; the vectors with one
+                // of the two texts or with an unknown member are covered by the fixed-nonce check above.
+                Assert.True(name is "maximum" or "title_only" or "body_only" or "unknown_member_ignored", $"case {name}");
                 continue;
             }
 
@@ -114,9 +118,31 @@ public class ContractVectorTests
             DecryptedAlert? alert = AlertContentCipher.TryDecrypt(key, c.GetProperty("app_id").GetString()!, PushType.Alert, c.GetProperty("e").GetString()!);
             Assert.NotNull(alert);
             Assert.Equal(plain.RootElement.TryGetProperty("title", out JsonElement t) ? t.GetString() : null, alert.Title);
-            Assert.Equal(plain.RootElement.GetProperty("body").GetString(), alert.Body);
-            Assert.Equal(plain.RootElement.TryGetProperty("id", out JsonElement i) ? i.GetString() : null, alert.Id);
+            Assert.Equal(plain.RootElement.TryGetProperty("body", out JsonElement b) ? b.GetString() : null, alert.Body);
+            Assert.Equal(plain.RootElement.GetProperty("id").GetString(), alert.Id);
         }
+    }
+
+    [Fact]
+    public void ContentVectorsEveryReaderRejectCaseAuthenticatesButIsRefused()
+    {
+        using JsonDocument doc = Vectors.Load("content.json");
+        int cases = 0;
+        foreach (JsonElement c in doc.RootElement.GetProperty("reader_reject").EnumerateArray())
+        {
+            string name = c.GetProperty("name").GetString()!;
+            using ContentKey key = ContentKey.Create(c.GetProperty("kid").GetString()!, Vectors.Hex(c.GetProperty("key_hex").GetString()!));
+            string app = c.GetProperty("app_id").GetString()!;
+            byte[] plaintext = Encoding.UTF8.GetBytes(c.GetProperty("plaintext_json").GetString()!);
+
+            // The ciphertext is genuine: it is exactly what the fixed nonce gives, so the refusal
+            // comes from the layout of the plaintext and not from a failed authentication.
+            Assert.True(c.GetProperty("e").GetString() == AlertContentCipher.EncryptWithNonce(key, app, PushType.Alert, plaintext, Vectors.Hex(c.GetProperty("nonce_hex").GetString()!)), $"case {name}");
+            Assert.True(AlertContentCipher.TryDecrypt(key, app, PushType.Alert, c.GetProperty("e").GetString()!) is null, $"case {name}");
+            cases++;
+        }
+
+        Assert.True(cases > 0);
     }
 
     [Fact]

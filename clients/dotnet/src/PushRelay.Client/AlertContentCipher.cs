@@ -55,7 +55,8 @@ public static class AlertContentCipher
 
     /// <summary>
     /// Authenticates and decrypts <paramref name="e"/>, then parses the padded text as JSON. Returns
-    /// <see langword="null"/> when anything fails (shape, authentication, JSON); it never says which.
+    /// <see langword="null"/> when anything fails (shape, authentication, JSON, the plaintext layout of
+    /// README section 9); it never says which.
     /// </summary>
     public static DecryptedAlert? TryDecrypt(ContentKey key, string appId, PushType type, string e)
     {
@@ -154,9 +155,17 @@ public static class AlertContentCipher
 
         using JsonDocument doc = JsonDocument.Parse(padded);
         JsonElement root = doc.RootElement;
-        // The contract names title, body and the envelope id, but one of its vectors carries only a body,
-        // so every member is optional here; a member of another type makes the content invalid.
-        if (!TryText(root, "title", out string? title) || !TryText(root, "body", out string? body) || !TryText(root, "id", out string? id))
+        // The plaintext layout of README section 9: title and body are optional strings, at least one is
+        // present; id is required and has the syntax of an envelope id; every other member is ignored.
+        if (root.ValueKind != JsonValueKind.Object
+            || !TryText(root, "title", out string? title)
+            || !TryText(root, "body", out string? body)
+            || !TryText(root, "id", out string? id))
+        {
+            return null;
+        }
+
+        if (id is null || !Base64Url.TryDecodeExact(id, Limits.EnvelopeIdBytes, out _) || (title is null && body is null))
         {
             return null;
         }

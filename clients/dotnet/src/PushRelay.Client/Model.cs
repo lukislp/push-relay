@@ -307,7 +307,7 @@ public sealed class DecryptedAlert
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     public string? Body { get; }
 
-    /// <summary>The envelope id carried inside the encrypted content, or <see langword="null"/>.</summary>
+    /// <summary>The envelope id carried inside the encrypted content. A reader refuses content without one.</summary>
     public string? Id { get; }
 
     /// <inheritdoc />
