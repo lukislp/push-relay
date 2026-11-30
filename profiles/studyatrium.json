@@ -16,7 +16,7 @@
   "urgency": ["normal", "time_sensitive"],
   "limits": {
     "normal": { "requests": 60, "window_seconds": 60 },
-    "time_sensitive": { "requests": 30, "window_seconds": 60 }
+    "time_sensitive": { "requests": 300, "window_seconds": 60 }
   },
   "liveactivity": {
     "state": [
