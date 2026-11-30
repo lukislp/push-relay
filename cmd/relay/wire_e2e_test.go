@@ -157,6 +157,7 @@ type instance struct {
 	asm      *assembly
 	server   ed25519.PrivateKey
 	provPub  *ecdsa.PublicKey
+	keyRoot  string
 }
 
 func writeKeys(t *testing.T) (root string, providerPub *ecdsa.PublicKey) {
@@ -207,7 +208,7 @@ func newInstance(t *testing.T) *instance {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &instance{t: t, url: srv.URL, host: "push.example.test", provider: provider, verifier: verifier, asm: asm, server: priv, provPub: provPub}
+	return &instance{t: t, url: srv.URL, host: "push.example.test", provider: provider, verifier: verifier, asm: asm, server: priv, provPub: provPub, keyRoot: root}
 }
 
 func (in *instance) post(path, body, signature string) (int, string) {
@@ -478,6 +479,40 @@ func TestEveryAnswerOfTheProviderReachesTheServerAsTheMappedResult(t *testing.T)
 			}
 			if n := len(in.provider.requests()) - before; n != 1 {
 				t.Errorf("%d provider requests for one push", n)
+			}
+		})
+	}
+}
+
+// TestAProviderKeyThatCannotBeUsedReachesTheServerAsNotSent covers the failures that happen
+// before anything is written: the key source cannot deliver the provider key, or the key
+// cannot be parsed. The server must see handed_off false (it may retry an alert), and the
+// provider must have seen nothing.
+func TestAProviderKeyThatCannotBeUsedReachesTheServerAsNotSent(t *testing.T) {
+	const notSent = `{"result":"unavailable","handed_off":false}`
+	breakKey := map[string]func(t *testing.T, in *instance){
+		"the key source has no provider key": func(t *testing.T, in *instance) {
+			if err := os.RemoveAll(filepath.Join(in.keyRoot, "apns-production")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the provider key does not parse": func(t *testing.T, in *instance) {
+			file := filepath.Join(in.keyRoot, "apns-production", testProviderKID)
+			if err := os.WriteFile(file, []byte("not a key\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, brk := range breakKey {
+		t.Run(name, func(t *testing.T) {
+			in := newInstance(t)
+			first, _, _ := in.register(testDeviceToken, "")
+			brk(t, in)
+			if answer, _ := in.push(first.Ticket, nil); answer != notSent {
+				t.Errorf("the server sees %s, want %s", answer, notSent)
+			}
+			if n := len(in.provider.requests()); n != 0 {
+				t.Errorf("%d requests reached the provider", n)
 			}
 		})
 	}

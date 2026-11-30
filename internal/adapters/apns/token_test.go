@@ -233,11 +233,14 @@ func TestAnUnusableHighestKeyIsNotReplacedByALowerOne(t *testing.T) {
 	h := newHarness(t)
 	h.keys.set(KeyTypeProduction, "KEYID00009", []byte("not a key"))
 	res, err := h.gw.Deliver(t.Context(), alertPush())
-	if !errors.Is(err, ErrKeyInvalid) || res != core.Unavailable(false) {
+	if err != nil || res != core.Unavailable(false) {
 		t.Errorf("result %v, error %v", res, err)
 	}
 	if len(h.prod.requests()) != 0 {
 		t.Error("a request was sent")
+	}
+	if err := h.gw.Ready(t.Context()); !errors.Is(err, ErrKeyInvalid) {
+		t.Errorf("Ready = %v, want the key failure", err)
 	}
 }
 
@@ -316,14 +319,25 @@ func TestMalformedKeyIDsAreRejected(t *testing.T) {
 	}
 }
 
-func TestAFailingKeySourceGivesUnavailableNotHandedOffAndAnErrorWithoutSecrets(t *testing.T) {
+// A key source failure happens before anything is written: the verdict is "nothing sent"
+// (unavailable, handed_off false) with a nil error, because a non-nil error would make the
+// application layer answer handed_off true (ports.PushGateway). The failure stays visible
+// through Ready, whose error carries no secrets.
+func TestAFailingKeySourceGivesUnavailableNotHandedOffWithoutAnErrorAndSendsNothing(t *testing.T) {
 	h := newHarness(t)
 	h.keys.err = errors.New("parameter store timed out")
 	res, err := h.gw.Deliver(t.Context(), alertPush())
-	if res != core.Unavailable(false) || !errors.Is(err, ErrKeysUnavailable) {
-		t.Errorf("result %v, error %v", res, err)
+	if err != nil || res != core.Unavailable(false) {
+		t.Errorf("result %v, error %v, want unavailable handed_off false and a nil error", res, err)
 	}
-	if strings.Contains(err.Error(), testToken) {
+	if n := len(h.prod.requests()); n != 0 {
+		t.Errorf("%d requests reached the provider", n)
+	}
+	rerr := h.gw.Ready(t.Context())
+	if !errors.Is(rerr, ErrKeysUnavailable) {
+		t.Fatalf("Ready = %v, want ErrKeysUnavailable", rerr)
+	}
+	if strings.Contains(rerr.Error(), testToken) {
 		t.Error("the error contains the device token")
 	}
 }

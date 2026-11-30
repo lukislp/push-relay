@@ -43,6 +43,9 @@ These were decided by the owner and are not reopened here.
 | OpenTofu state | S3 in the AWS account. |
 | Cost | AWS Paid plan inside the Always Free limits, with a 1 USD budget alert. |
 | Launch gate | Every sentence of the privacy text is backed by code and an automated test. |
+| APNs priority, alerts | Alerts always go out with priority 10, whatever the urgency (decided 2026-11-30; `docs/adapters/apns.md`). |
+| APNs priority, Live Activity | Updates use priority 5 for `normal` and 10 for `time_sensitive` and `critical`; a server sends timer phase changes as `time_sensitive` (decided 2026-11-30). |
+| Readiness | A push function reports not ready (health `unavailable`) while its provider key is missing or unreadable (decided 2026-11-30). |
 
 Everything below is proposed by this ADR and open to review.
 

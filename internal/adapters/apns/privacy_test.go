@@ -97,11 +97,14 @@ func TestNoResultErrorOrFormattedValueContainsASecret(t *testing.T) {
 	// Failures that carry errors: key problems, configuration, a bad key.
 	h.keys.err = errors.New("store unreachable")
 	h.clock.Advance(2 * time.Hour)
-	_, err := h.gw.Deliver(t.Context(), alertPush())
+	// Deliver reports them as a result with a nil error; Ready carries the error.
+	_, _ = h.gw.Deliver(t.Context(), alertPush())
+	err := h.gw.Ready(t.Context())
 	views = append(views, everyView(err)...)
 	h.keys.err = nil
 	h.keys.set(KeyTypeProduction, "ZZZZZZZZZZ", append([]byte("junk"), h.key.pem...))
-	_, err = h.gw.Deliver(t.Context(), alertPush())
+	_, _ = h.gw.Deliver(t.Context(), alertPush())
+	err = h.gw.Ready(t.Context())
 	views = append(views, everyView(err)...)
 	_, err = New(Config{TeamID: testToken, BundleID: testToken}, h.keys, h.clock, Options{})
 	views = append(views, everyView(err)...)

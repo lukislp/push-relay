@@ -6,8 +6,9 @@
 //    needs to route it. Like the relay, it answers HTTP 200 with the exact JSON shape and a reason
 //    from the contract's fixed vocabulary, so a server sees one contract whichever side answered.
 //    Two typed results carry a real HTTP status because they describe the edge, not the envelope:
-//    `rate_limited` (429, with Retry-After) and `unavailable` (503). A server must read a status other
-//    than 200 as "no answer" (README 7.2), which is the safe reading for both.
+//    `rate_limited` (429, with Retry-After) and `unavailable` (503). A server reads them by the rule
+//    "Reading an answer" (README 7.3): a 429 or 503 whose body is a typed result of its kind may be read
+//    as that result; every other non-200 status, and a 429 or 503 with another body, is "no answer".
 //
 // 2. Transport refusals: a request that is not a call of the contract at all (plain http, an unknown
 //    path, a wrong method) or that comes from a denied server. They carry a real HTTP status and no

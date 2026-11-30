@@ -64,6 +64,22 @@ func TestTheGatewayDocumentationListsExactlyTheRefusalsOfTheCode(t *testing.T) {
 	}
 }
 
+// TestTheGatewayDocumentationStatesTheNothingSentRule keeps the rule the application layer
+// relies on in the text a gateway author reads: nothing sent is unavailable with handed_off
+// false and a nil error, and a non-nil error means the gateway cannot say.
+func TestTheGatewayDocumentationStatesTheNothingSentRule(t *testing.T) {
+	doc := strings.Join(strings.Fields(pushGatewayDoc(t)), " ")
+	for _, want := range []string{
+		"returns core.Unavailable(false) with a nil error",
+		"A non-nil error means the gateway cannot say what happened",
+		"the caller then answers core.Unavailable(true)",
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("the documentation no longer says %q", want)
+		}
+	}
+}
+
 func TestGatewayRefusalsHandsOutACopy(t *testing.T) {
 	a := GatewayRefusals()
 	a[0] = "changed"
