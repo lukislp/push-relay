@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -91,5 +92,28 @@ func TestDuplicateDeliverySettingIsRefused(t *testing.T) {
 	}
 	if _, err := ParseProfile([]byte(dup)); !errors.Is(err, ErrProfile) {
 		t.Errorf("a repeated setting was accepted: %v", err)
+	}
+}
+
+// TestTheSkeletonOfTheProfilesReadmeParsesOnceItsPlaceholdersAreFilled keeps the documented
+// shape of a real profile (profiles/README.md) valid.
+func TestTheSkeletonOfTheProfilesReadmeParsesOnceItsPlaceholdersAreFilled(t *testing.T) {
+	raw, err := os.ReadFile("../../profiles/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, ok := strings.Cut(string(raw), "```json\n")
+	block, _, ok2 := strings.Cut(after, "```")
+	if !ok || !ok2 {
+		t.Fatal("the skeleton is gone")
+	}
+	block = strings.ReplaceAll(block, "<10 characters>", "ABCDE12345")
+	block = strings.ReplaceAll(block, "<key of the app's string table>", "push.fallback.body")
+	p, err := ParseProfile([]byte(block))
+	if err != nil {
+		t.Fatalf("the skeleton does not parse: %v", err)
+	}
+	if p.LiveActivity() == nil || p.LiveActivity().PushToStart() || len(p.LiveActivity().FreeTextFields()) != 0 || p.LiveActivity().State().Len() != 7 {
+		t.Errorf("the skeleton says something else than the README text")
 	}
 }

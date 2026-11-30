@@ -25,6 +25,23 @@ names; run one with `go test ./internal/e2e -run '<name>'`.
 | 8 | Key material never appears in an error, a response or the health state. | `internal/adapters/keys`, `internal/relay.KeyRings`, `core.KeyRing` (prints `[redacted]`) | `internal/adapters/keys` `TestBothSourcesRefuseAMalformedSymmetricKeyWithoutQuotingIt`, `internal/relay` `TestKeyRingsErrorsCarryNoSourceDetail`, `TestBuildRingRefusesAnInvalidSetWithoutKeyBytes`, `TestHealthRevealsNoKeyIds` |
 | 9 | A body is limited before it is read, and an oversized body is not parsed. | `internal/adapters/httpserver` (`http.MaxBytesReader`, declared length checked first) | `TestBodyCapsApplyBeforeParsing`, `internal/adapters/httpserver` `TestBodyCapsApplyBeforeAnyByteIsReadAndBeforeParsing`, `FuzzHandlerBodies` |
 
+## Claims the adapters make true
+
+Tests are in the package of the adapter, `internal/adapters/<name>`, unless a path says otherwise.
+
+| # | Claim | Code | Test |
+| --- | --- | --- | --- |
+| 10 | The push gateway writes no log, no file and nothing to standard output or error. | `internal/adapters/apns` (no `log`, `os` or `fmt.Print*` in production code) | `apns` `TestNothingIsWrittenToStdoutStderrOrTheLoggers`, `TestProductionCodeNeverSwitchesOffCertificateVerificationOrWritesAnywhere` |
+| 11 | A device token appears only in the path of the request to the push provider: in no result, error, formatted value or JSON the gateway returns. | `apns.Gateway.Deliver` (the token enters `prepared.path` only; results are typed constants) | `apns` `TestADeviceTokenAppearsOnlyInTheRequestPath`, `TestNoResultErrorOrFormattedValueContainsASecret`, `TestTheDeviceTokenIsValidatedAgainBeforeItEntersThePath` |
+| 12 | The gateway stores nothing about a push: it keeps the connection pools and the provider token, and no field of a request survives it. | `apns.Gateway` holds configuration, the clock and one `envState` per environment | `apns` `TestNothingIsWrittenToStdoutStderrOrTheLoggers`, `cmd/relay` `TestAStartedRelayIsReadyAndTheGatewayIsOneLongLivedObject`, `internal/e2e` `TestTheProcessHoldsNoPerRequestStateAfterTheResponse` (the use cases that hold the gateway) |
+| 13 | What the provider receives is what the profile and the envelope say and nothing else: the exact headers, the topic of the profile, the payload with the encrypted content and the fallback keys of the profile's delivery settings. | `apns.Config.prepare`, `buildPayload`, `ConfigFromProfile` | `cmd/relay` `TestTheWholeFlowOverRealHandlersReachesTheProviderWithExactlyTheExpectedRequest`, `apns` `TestAPushCannotInjectAHeaderAPathSegmentOrAJSONMember` |
+| 14 | The attestation verifier makes no network call, reads no file and writes nothing: it checks the objects it is given against a root certificate embedded in the binary. | `internal/adapters/appattest` (imports allow-listed) | `appattest` `TestProductionImportsAreAllowListed`, `TestNothingIsWrittenWhileVerifying`, `TestProductionCodeHasNoPathToAnotherRoot` |
+| 15 | The verifier returns no input, certificate or key in an error: every failure is one constant value, and it is a proof verdict or a fault of the relay, never a copy of what the device sent. | `appattest.Error`, `errors.go` | `appattest` `TestErrorsAreTheSentinelsAndNeverContainInput`, `TestEveryExportedFailureIsClassifiedAsProofVerdictOrFault`, `TestAFailedProofMatchesTheProofInvalidSentinelAndAFaultDoesNot` |
+| 16 | The cloud key source returns no key material, credential or service message in an error and writes no log. | `internal/adapters/ssmkeys` (every error is an `*ssmkeys.Error` with a kind and a sanitised code) | `ssmkeys` `TestNoErrorPathExposesAValueACredentialASignatureOrTheMessage`, `TestTransportAndContextErrorsExposeNothing`, `TestFormattingTheSourceOrItsCredentialsNeverPrintsASecret`, `TestNothingIsWrittenToStdoutStderrTheStandardLoggerOrTheDefaultSlogHandler` |
+| 17 | The cloud key source reads only the key types it was configured with and only below the instance's own path; the endpoint and the trust of its connection cannot be changed from configuration. | `ssmkeys.Source.Keys`, `cmd/relay/wire.go` (the seams for tests are not reachable) | `ssmkeys` `TestHostileKeyTypeIsRefusedLocallyWithoutAnyRequest`, `TestEveryRequestPathIsExactlyThePrefixPlusTheAllowedType`, `cmd/relay` `TestTheCloudKeySourceIsBuiltOnlyForSSMAndNeverAsksOutsideItsList`, `TestProductionCodeNeverNamesTheTestOptionsOfTheAdapters` |
+| 18 | A function asks its key source for the key types of its own route group only: a register function never asks for a provider key, a push function never for the challenge or device reference key. | `cmd/relay/wire.go` (`assemble`) | `cmd/relay` `TestEachRouteGroupAsksOnlyForTheKeyTypesItMayRead`, `TestEachRouteGroupBuildsExactlyTheAdaptersItNeeds` |
+| 19 | Whatever a gateway answers, the server is told "not delivered" only when nothing was sent or the provider refused the push; a refusal is never turned into "may be delivered" or the reverse. | `ports.GatewayRefusals`, `relay.GatewayMayReturn` | `cmd/relay` `TestEveryResultOfTheGatewayPassesTheApplicationLayersFilter`, `TestEveryAnswerOfTheProviderReachesTheServerAsTheMappedResult`, `apns` `TestEveryAnswerOfTheProviderMapsToAResultThePortAllows`, `internal/relay` `TestAGatewayRefusalIsPassedOnAsNotDelivered` |
+
 ## Claims of the earlier core, for reference
 
 The core's own privacy tests (`internal/core/privacy_test.go`: a token never prints in any format,
@@ -33,8 +50,9 @@ them.
 
 ## Claims still open
 
-These need code or tests that later changes bring; they are not claims yet.
+Nothing in this register has run against the real push provider, a real device attestation or the real cloud
+service: the tests use local fakes of each (claims 10 to 19 hold for the code, not yet for what those services
+keep on their side, which the privacy text names as recipients).
 
-- What the push provider receives (the gateway adapter).
-- What the device-attestation verifier fetches and keeps (the verifier adapter).
-- That the cloud key source never logs a parameter name or value (the cloud key source).
+- What the push provider, the platform and the edge keep on their side of a request.
+- What the cloud key service records of a read (its own audit trail is not under this code's control).

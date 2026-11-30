@@ -39,6 +39,38 @@ res, err := gw.Deliver(ctx, push) // (core.Result, error)
 | `RateLimitRetryAfter` | retry time reported for `TooManyRequests` | 60 s |
 | `TokenRenewAfter` | provider token renewal age, 20 to 55 minutes | 40 min |
 
+### Configuration from the profile (`apns.ConfigFromProfile`)
+
+The wiring does not fill `Config` by hand: `ConfigFromProfile(profile)` takes the team, the bundle id and
+the environments from the platform entry of the profile and everything per app from its
+`delivery_settings`, a flat map of strings that the relay's core carries without reading (contract README,
+section 8). This file is the only place that gives the names a meaning:
+
+| Setting | Becomes | Required |
+| --- | --- | --- |
+| `fallback_body_key` | `Fallback.BodyKey` | always |
+| `fallback_title_key` | `Fallback.TitleKey` | no |
+| `activity_attributes_type` | `LiveActivity.AttributesType` | when the profile lets a server start an activity by push; refused when it does not |
+| `activity_title_key_prefix`, `activity_title_key_suffix`, `activity_body_key_prefix`, `activity_body_key_suffix` | the naming rule | when the profile lists alert keys: title and body keys must differ |
+| `activity_alert_sound` | `LiveActivity.AlertSound` | no |
+
+A name it does not know, a missing required setting and a setting the profile makes impossible (an activity
+setting in a profile without Live Activities) are refused together, in one error that names the settings and
+never their values. The wiring only raises the overall timeout of a delivery to 8 seconds, below the default
+timeout of a function.
+
+`Gateway.KeyTypes()` lists the provider key types the gateway asks for (one per environment it serves) and
+`Gateway.Ready` reports whether it can sign for each of them, without any call to the provider; the health
+route of a push function uses it.
+
+### The port's list of refusals
+
+A gateway's `rejected` is always "not delivered" and carries one of the reasons of
+`ports.GatewayRefusals()`, which the application layer enforces (`relay.GatewayMayReturn`) and the port's
+documentation lists. `ports_list_test.go` runs the classifier over every status from 100 to 599 with every
+reason this package knows, and the gateway's own refusals over one defect each, and requires every result to
+be on that list.
+
 ## Request mapping
 
 | Push field | Provider request |

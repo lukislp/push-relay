@@ -157,7 +157,7 @@ func TestAFunctionOfOneGroupNeverMeetsTheDeliveryConfigurationOfTheOther(t *test
 	if text == string(raw) {
 		t.Fatal("test bug: the example profile changed")
 	}
-	if err := os.WriteFile(broken, []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(broken, []byte(text), 0o600); err != nil { //nolint:gosec // G703: broken is a path inside t.TempDir()
 		t.Fatal(err)
 	}
 
@@ -462,7 +462,7 @@ func (f *fakeSSM) paths() []string {
 type testCredentials struct{}
 
 func (testCredentials) Credentials(context.Context) (ssmkeys.Credentials, error) {
-	return ssmkeys.Credentials{
+	return ssmkeys.Credentials{ //nolint:gosec // G101: obviously fake values for a local fake service
 		AccessKeyID:     "TESTONLYACCESSKEY0",
 		SecretAccessKey: "test-only-secret-0000000000",
 		SessionToken:    "test-only-session-token-0000",

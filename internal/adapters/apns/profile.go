@@ -94,14 +94,13 @@ func ConfigFromProfile(p *core.Profile) (Config, error) {
 		SettingActivityAttributesType, SettingActivityTitleKeyPrefix, SettingActivityTitleKeySuffix,
 		SettingActivityBodyKeyPrefix, SettingActivityBodyKeySuffix, SettingActivityAlertSound,
 	}
-	switch {
-	case la == nil:
+	if la == nil {
 		for _, name := range activitySettings {
 			if s[name] != "" {
 				bad("delivery setting %q is given but the profile does not allow live activities", name)
 			}
 		}
-	default:
+	} else {
 		if la.PushToStart() && cfg.LiveActivity.AttributesType == "" {
 			bad("delivery setting %q is required: the profile lets a server start an activity by push", SettingActivityAttributesType)
 		}

@@ -35,18 +35,20 @@ wiring reads them and passes them in `ssmkeys.Config`:
 | `AWS_REGION` | Lambda runtime | `ssmkeys.RegionFromEnv()` then `Config.Region` |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | Lambda runtime | read by `ssmkeys.NewEnvCredentials()` on every request |
 
-Wiring sketch (the wiring PR owns the real code):
+The wiring (`cmd/relay/wire.go`) builds the source only for `RELAY_KEY_SOURCE=ssm`, reading `AWS_REGION`,
+`RELAY_KEY_SSM_PATH` and `RELAY_KEY_TYPES` (required, as the allow-list) through its configuration check, and
+passes `ssmkeys.NewEnvCredentials()`:
 
 ```go
-region, err := ssmkeys.RegionFromEnv()
-types, err := ssmkeys.ParseKeyTypes(os.Getenv("RELAY_KEY_TYPES"))
 src, err := ssmkeys.New(ssmkeys.Config{
-    Region:      region,
-    PathPrefix:  os.Getenv("RELAY_KEY_SSM_PATH"),
-    KeyTypes:    types,
+    Region:      cfg.AWSRegion,
+    PathPrefix:  cfg.KeySSMPath,
+    KeyTypes:    cfg.KeyTypes,
     Credentials: ssmkeys.NewEnvCredentials(),
 })
 ```
+
+A test in `cmd/relay` shows that `*ssmkeys.Source` satisfies `ports.KeySource`.
 
 What `New` refuses (all as `ErrInvalidConfig`, before any request):
 
@@ -57,8 +59,8 @@ What `New` refuses (all as `ErrInvalidConfig`, before any request):
   [name rules](https://docs.aws.amazon.com/systems-manager/latest/userguide/sysman-paramstore-su-create.html));
 - an allow-list that is empty, has a duplicate, or names a type other than `ticket`, `challenge`,
   `device-ref`, `apns-production`, `apns-development`. A typo in `RELAY_KEY_TYPES` therefore fails
-  at start, not at the first read. These are the *path* names; `core` calls the third purpose
-  `device_ref` with an underscore, and the wiring maps between them.
+  at start, not at the first read. These are the *path* names (`device-ref` with a hyphen); the
+  application layer asks for the same names (`ports.KeyTypeDeviceRef`), so nothing is mapped.
 
 Bounds (options with the defaults shown): `WithTimeout` 10 s per request, `WithMaxPages` 10,
 `WithMaxParameters` 50, `WithMaxResponseBytes` 512 KiB.
