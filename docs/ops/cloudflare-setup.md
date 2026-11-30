@@ -43,7 +43,7 @@ Change these fields and nothing else:
 | `vars.APP_CONFIG.deny_list` | `server_id` values, section 5. |
 | `vars.APP_CONFIG.forward_headers` | Headers that may reach the relay. Default `content-type`, `relay-signature`. The configuration refuses client-identifying names. |
 | `ratelimits[*].namespace_id` | Four positive integers, unique per limiter in the account. Use a different set for each app. |
-| `ratelimits[*].simple` | `limit` per `period` per Cloudflare location. Starting point: 60 a minute per IP, 60 a minute `normal`, 30 a minute `time_sensitive` and `critical` per server. |
+| `ratelimits[*].simple` | `limit` per `period` per Cloudflare location. The per-server limits carry the numbers of the app's profile (`limits` in `profiles/<app>.json`). **The per-IP limit is checked first, for every request, a signed push included**, and a server sends all its pushes from one address: set `RL_IP` clearly above the sum of the per-server limits, or it becomes the real limit of a server (for the first app: 600 a minute per IP, 60 `normal` and 300 `time_sensitive` per server). |
 | `routes` | Add `"routes": [{ "pattern": "push.example.test/*", "zone_name": "example.test" }]`. |
 
 `workers_dev` stays `false` and `observability.enabled` stays `false`.
@@ -87,8 +87,13 @@ second block. Create it under Security, WAF, Rate limiting rules:
 
 - When: `http.host eq "push.example.test"`
 - Characteristic: IP
-- Requests: 30 in 10 seconds (leave room for a burst from one server)
+- Requests: at least the per-IP limit of the Worker, as a 10 second share with room for a burst (for
+  the first app: 100 in 10 seconds). A lower number caps a server below its per-server limits, because
+  a server sends from one address.
 - Action: Block, for 10 seconds
+
+The rule editor of the Free plan may not offer "Hostname" in its field list; "Edit expression" accepts
+`(http.host eq "push.example.test")`.
 
 The two layers do different jobs. The WAF rule is a coarse flood guard and cheap. The binding
 inside the Worker counts per app and per verified server and answers with the relay's
