@@ -41,8 +41,10 @@ Go peer read the same number). A member that is specified as an integer is rejec
 2. repeats an object key at any depth, after unescaping (`"a"` and `"a"` are the same key);
 3. has a member name that is not defined for that object (unknown members are errors, never ignored);
 4. spells a defined member name with other letter case (`App` is not `app`);
-5. holds `null` for any member (an absent member and a null member are not the same, and null is never
-   accepted);
+5. holds `null` anywhere: as the value of a member at any depth or as an element of an array (an absent
+   member and a null member are not the same, and null is never accepted). Which reason the relay gives
+   depends on where the `null` stands: a `null` member of the wrapper or of the registration is `malformed`
+   (vectors `null_member`), a `null` element of `types` is `type_not_allowed`, one of `args` is `bad_body`;
 6. has data after the first JSON value, or nests deeper than 16 levels. The top-level object is level 0;
    a value at level 17 or deeper is `malformed`. The limit applies to the whole document, so for an
    envelope it covers `state` and `attributes` too (6.3).
@@ -60,7 +62,7 @@ bytes. Nobody re-serialises JSON before signing or hashing. A client signs the b
 | --- | --- |
 | `app` / `app_id` | 1 to 63 characters of `a-z`, `0-9`, `-`; not starting with `-`. |
 | `kid` of a key ring (tickets, challenges, device references) | 1 to 16 characters of `A-Z a-z 0-9 _ -`. No dot. |
-| `kid` of a content key | 1 to 32 characters of the same set. |
+| `kid` of a content key | 1 to 32 characters of the same set. The app chooses it (section 9). |
 | `server_id` | `b64(SHA-256(server public key))`: 43 characters. |
 | push token (device or Live Activity) | hexadecimal, an even number of characters, 32 to 200 (16 to 100 bytes); lower case when stored. |
 | `id` of an envelope | `b64` of exactly 16 bytes: 22 characters. |
@@ -181,10 +183,13 @@ Vectors: `vectors/registration.json` (`parse` and `hash`), `vectors/register_req
 ### 4.3 Renewal
 
 A renewal carries the old ticket in the registration and an assertion made with the attested key inside it.
-The old ticket must open, be renewable (valid, or expired by at most 60 days: beyond that the app attests
-again) and be for the same app, platform and environment as the request; any other case is `ticket_invalid`,
-without saying which. The relay then verifies the assertion against the attested key inside the old ticket
-(`bad_assertion` if it does not verify) and answers a new ticket with a new lifetime.
+The old ticket must open, be renewable (valid, or expired for less than 60 days, that is
+`now < exp + 5184000`: from that second on the app attests again) and be for the same app, platform and
+environment as the request; any other case is `ticket_invalid`, without saying which. The relay then verifies
+the assertion against the attested key inside the old ticket (`bad_assertion` if it does not verify) and
+answers a new ticket with a new lifetime. The relay accepts a renewal at any age of the old ticket; it does
+not ask whether a renewal was due (4.5). A refused renewal changes nothing: the old ticket stays as valid
+as it was.
 
 **What may change in a renewal.** The `token` and the `server_id` of the registration may differ from the old
 ticket's: a device gets a new token, and the app may switch servers. The attested key may not: the new ticket
@@ -200,7 +205,9 @@ A successful registration or renewal answers `200` with
 
 `ticket` is the sealed ticket (section 5), `device_ref` the device reference of its server and token, and
 `expires_at` the ticket's expiry in Unix seconds. Nothing else is returned, and no member of the request is
-repeated. Every other outcome is a typed result (section 7); the table shows which step yields which.
+repeated. This answer has exactly these four members; its schema is `RegistrationAccepted` in `openapi.yaml`,
+and it is not a shape of `result.schema.json`. A bare `{"result":"accepted"}` is never the answer to a
+registration. Every other outcome is a typed result (section 7); the table shows which step yields which.
 
 | Step | Failure | Answer |
 | --- | --- | --- |
@@ -214,8 +221,37 @@ repeated. Every other outcome is a typed result (section 7); the table shows whi
 | proof | assertion does not verify | `rejected` / `bad_assertion` |
 | any | key ring not available, no verifier for the platform, verifier could not decide | `unavailable`, `handed_off` false |
 
+The relay gives a registration no other result: never `token_invalid`, `ticket_expired` or `clock_skew`.
+`rate_limited` comes from the edge worker only (7.3). `ticket_invalid` answers a renewal only; a first
+registration carries no ticket and is never answered with it.
+
 Accepted limit (ADR 0001): without a store the assertion counter cannot be tracked. A replay is bounded by
 the five-minute challenge and yields a ticket for the same token and server.
+
+### 4.5 What an app does with the answer
+
+A *run* is one look of the app at its registration: at app start, at sign-in, or a check in between. The
+answers are read by the rule of section 7.3.
+
+| Answer to `POST /v1/register` | What the app does |
+| --- | --- |
+| The ticket answer (4.4) | Store `ticket`, `device_ref` and `expires_at` in place of what it held, and hand them with the content key to its server (section 9). |
+| `ticket_invalid` (renewal) | Delete the stored ticket and register from the start (a new attested key, an attestation, no `ticket`) in the same run, once. The renewal MUST NOT be sent again: the same ticket gets the same answer. |
+| `rejected` / `bad_assertion` (renewal) | Keep the stored ticket: it stays valid for pushes until it expires. The renewal MUST NOT be sent again with that key. The app SHOULD register from the start in the same run, once; if that is refused as well, it keeps the ticket and tries again no earlier than at its next start. |
+| `rejected` / `bad_attestation` | Keep what it holds. No further attempt in this run. |
+| `rejected` / `bad_challenge`, `challenge_expired` | The challenge is spent: the next attempt asks for a new one. The app MAY make that attempt in the same run, once. |
+| `rejected`, any other reason | Keep what it holds. The same registration gets the same answer, so the app does not retry until an input changed (token, types, server, the app itself). |
+| `rate_limited` | Keep what it holds; try again no earlier than `retry_after` seconds later. |
+| `unavailable`, "no answer" | Keep what it holds; try again later, with backoff. A registration is idempotent (it yields a ticket for the same token and server), so trying again is always safe; `handed_off` has no meaning for a registration or a challenge, and the app ignores it. |
+
+An answer to `POST /v1/challenge` that is not a challenge is handled by the last three rows.
+
+**When the app renews.** At every app start, and when the ticket has reached its half-life (ADR 0001,
+section 1). The answer does not carry the issue time; it follows from `exp = iat + 2592000` (section 5): the
+half-life is `expires_at - 1296000`. An app that takes the middle between the moment it received the ticket
+and `expires_at`, on its own clock, conforms as well: the two differ by the difference of the clocks, and the
+relay accepts a renewal at any age of the ticket (4.3). A ticket with `now >= expires_at + 5184000` is not
+sent for renewal: the app registers from the start.
 
 ## 5. Ticket and device reference
 
@@ -484,6 +520,12 @@ A second `clock_skew` is a fault of the server (7.2).
 | `bad_attestation` | The attestation of a first registration does not verify. |
 | `bad_assertion` | The assertion of a renewal does not verify. |
 
+A relay writes no reason outside this table. A client reads a `rejected` whose `reason` it does not know as
+"no answer" (7.3, rule 1), never as a refusal it understands. Once the contract is frozen, a reason is
+therefore added only together with the request member, type or endpoint that causes it: a relay MUST NOT
+answer a request that a client of an earlier state of this contract can send with a reason that state did not
+list.
+
 **7.2 Retry rules for servers** (ADR 0001, section 9).
 
 - Never retry a `rejected`, `ticket_invalid`, `ticket_expired` or `token_invalid` answer: the same input gets
@@ -518,19 +560,34 @@ sees one contract whichever side answered.
 
    The edge worker gives `403` (plain http, a denied server), `404` and `405` in the same form.
 
-**Reading an answer** (normative; the same rule for the relay and the edge worker). A client reads the
-answer to `POST /v1/push` (and to `POST /v1/register`) by its status and body:
+   The `415` rule holds for every `POST`, a `POST /v1/challenge` without a body included: a client MUST send
+   `Content-Type: application/json` with it. The edge worker adds the header to a request that has none
+   before it forwards it; a client MUST NOT rely on that.
 
-1. HTTP `200`: the body is the typed result, if and only if it is exactly one of the shapes of
-   `result.schema.json` under the JSON rules of section 1. A `200` with any other body is "no answer".
+**Reading an answer** (normative; the same rule for the relay and the edge worker). A client reads the
+answer to `POST /v1/push`, `POST /v1/register` and `POST /v1/challenge` by its status and body:
+
+1. HTTP `200`: the body is the answer, if and only if it is exactly one of the shapes the endpoint gives
+   (the table below) under the JSON rules of section 1. A `200` with any other body is "no answer", also
+   when that body is a shape of `result.schema.json` that the endpoint does not give.
+
+   | Endpoint | Shapes of a `200` |
+   | --- | --- |
+   | `POST /v1/push` | The eight typed results of `result.schema.json`. |
+   | `POST /v1/register` | The ticket answer of 4.4 (`RegistrationAccepted` in `openapi.yaml`), with a `ticket`, a `device_ref` and an `expires_at` of their syntax; `ticket_invalid`; `rejected`; `rate_limited`; `unavailable`. |
+   | `POST /v1/challenge` | `{"challenge":"c1.…"}` and no other member (`Challenge` in `openapi.yaml`), the string of the syntax of section 3; `rejected`; `rate_limited`; `unavailable`. |
+
+   `rejected` is read with any reason of 7.1. `rate_limited` is a shape of the two registration endpoints
+   although the relay does not write it for them today: the edge worker sends it, with `429` (rule 2).
 2. HTTP `429` or `503` **whose body is a valid typed result of the kind the status names** (`429`:
    `rate_limited` with its `retry_after`; `503`: `unavailable` with its `handed_off`) MAY be read as that
    result. The edge worker sends these for its own limits and for failures it knows about, and an edge limit
    provably did not reach a provider; reading it lets a server retry an alert it would otherwise have to
    give up on. A `429` or `503` with another body, or none, is "no answer".
 3. Every other status (including every other `4xx` and `5xx`, a redirect and a `2xx` that is not `200`), a
-   transport failure and a timeout are "no answer": the push may or may not be on its way, and an alert is
-   not retried (7.2).
+   transport failure, a timeout and an answer longer than the cap for answers (below) are "no answer": the
+   push may or may not be on its way, and an alert is not retried (7.2). For a registration or a challenge
+   "no answer" means "try again later" (4.5).
 
 What is sent today. The edge worker answers `429` with `{"result":"rate_limited","retry_after":n}` and a
 `Retry-After` header when a limit is reached, and `503` with `{"result":"unavailable","handed_off":h}` when its
@@ -539,10 +596,18 @@ conform. The relay never answers `429`: a provider's throttling reaches the serv
 `rate_limited`. The relay answers `503` only to `GET /healthz`, with `{"status":"unavailable"}`, which is no
 typed result and therefore "no answer" under rule 2; it answers `500` with
 `{"result":"unavailable","handed_off":true}` for a fault inside the process, which is "no answer" under rule 3
-(and means the same). So neither side needs a change to conform.
+(and means the same). So neither side needs a change to conform. To `POST /v1/challenge` the relay answers
+`200` with a challenge, with `unavailable` (`handed_off` false) or with `rejected` / `too_large`; to
+`POST /v1/register` it answers `200` with the ticket answer, `ticket_invalid`, `rejected` or `unavailable`
+(`handed_off` false). It answers neither with `rate_limited`.
 
 Body caps: `POST /v1/push` 8192 bytes, `POST /v1/register` 16384, `POST /v1/challenge` 1024. The edge worker
 and the relay use the same figures. The relay reads a body only through a reader that stops at the cap.
+
+Cap for answers: an answer to one of the three `POST` endpoints is at most **4096 bytes**, and a relay MUST
+NOT write a longer one. The largest the relay writes is the ticket answer of 4.4, under 2200 bytes with a
+ticket of the full 2048 characters. A client MAY stop reading at 4096 bytes and reads a longer answer as
+"no answer". The figure does not bind `GET /v1/apps/{app_id}`.
 
 Responses of the relay carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and
 `Content-Type: application/json` when there is a body. No response repeats a token, a ticket, a key or any
@@ -550,8 +615,10 @@ member of the request.
 
 **7.4 The other endpoints.**
 
-- `POST /v1/challenge` answers `200` with `{"challenge":"c1.…"}`, or a typed `unavailable` when no challenge
-  key is available.
+- `POST /v1/challenge` takes no body or the two bytes `{}`, and needs the `Content-Type` of 7.3 in both
+  cases. (The relay ignores white space around the body; a client sends none.) It answers `200` with
+  `{"challenge":"c1.…"}`, or a typed `unavailable` with `handed_off` false when no challenge key is
+  available. A client reads the answer by the rule of 7.3.
 - `GET /v1/apps/{app_id}` answers `200` with the public part of the profile of the app the instance serves:
   `app_id`, `contract`, the accepted environments per platform, the allowed `types` and `urgency` levels, the
   `limits` and, when the profile has one, the `liveactivity` settings (field specifications, free-text
@@ -592,6 +659,22 @@ The alert content is end to end encrypted between a server and the device. The r
 never decrypts; it only checks the shape of `e` (6.3). This section is for the libraries of servers and apps.
 
 - One AES-256-GCM key per device and server, 32 bytes, created by the app, named by a `kid`.
+- **The `kid`.** The app chooses it when it creates the key: any string of the content-key syntax of
+  section 1. Every new key gets a `kid` the device has not used before. A `kid` MUST NOT contain or be derived
+  from a user, account or device identifier: it travels in clear in the envelope and in the provider's
+  payload. An app SHOULD use the `b64` of 16 random bytes (22 characters). The relay checks the syntax and
+  nothing else.
+- **Replacing the key.** The app makes a new key on install, on a server switch and on sign-in (ADR 0001,
+  section 4). The new key replaces the previous one on the device at that moment, before the new ticket is
+  stored and whether or not the hand-over to the server succeeds: a server or an account the device has left
+  MUST NOT keep a key the device still accepts. Until the server holds the new key, an alert encrypted with
+  the previous one cannot be decrypted and shows the fallback; the app repeats the hand-over until it
+  succeeds.
+- **Leaving.** At sign-out, on a server switch and when the account is deleted, the app deletes the content
+  key and the ticket from the device and asks its server, while the session is still valid, to delete its
+  copies. An alert that arrives afterwards cannot be decrypted and shows the fallback. The next sign-in
+  makes a new key and registers again. The relay has no part in this: a ticket cannot be revoked and stays
+  usable by the server that holds it until it expires, so only the deleted key protects content.
 - `e = b64( nonce (12 bytes, random, fresh per message) || ciphertext || tag (16 bytes) )`.
 - Additional authenticated data: `app_id || 0x00 || type || 0x00 || kid`, where `type` is the push type
   (`alert`) and the three are the exact strings, UTF-8. The 0x00 bytes are separators; none of the three
