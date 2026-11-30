@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PushRelay.Client/PushRelay.Client.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PushRelay.Client.Tests/PushRelay.Client.Tests.csproj" />
+  </Folder>
+</Solution>

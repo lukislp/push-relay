@@ -1,0 +1,35 @@
+# C# style of the .NET client library. `dotnet format --verify-no-changes` (job
+# clients-dotnet-lint) reads these settings. Close to the .NET defaults and to lukislp/studylife.
+# The repository root .editorconfig still applies (LF, UTF-8, final newline).
+
+[*.{cs,csx}]
+indent_size = 4
+
+[*.{csproj,props,targets}]
+indent_size = 2
+
+[*.cs]
+csharp_new_line_before_open_brace = all
+csharp_new_line_before_else = true
+csharp_new_line_before_catch = true
+csharp_new_line_before_finally = true
+csharp_indent_case_contents = true
+csharp_indent_switch_labels = true
+csharp_space_after_keywords_in_control_flow_statements = true
+
+csharp_style_namespace_declarations = file_scoped:warning
+dotnet_sort_system_directives_first = true
+
+dotnet_naming_rule.private_fields_underscore.symbols = private_fields
+dotnet_naming_rule.private_fields_underscore.style = underscore_camel_case
+dotnet_naming_rule.private_fields_underscore.severity = suggestion
+dotnet_naming_symbols.private_fields.applicable_kinds = field
+dotnet_naming_symbols.private_fields.applicable_accessibilities = private
+dotnet_naming_style.underscore_camel_case.required_prefix = _
+dotnet_naming_style.underscore_camel_case.capitalization = camel_case
+
+# A library: configure-await is the caller's concern only in UI frameworks; the library is
+# context-free, so every await says ConfigureAwait(false).
+dotnet_diagnostic.CA2007.severity = warning
+# Public API of a library is documented.
+dotnet_diagnostic.CS1591.severity = warning
