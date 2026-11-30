@@ -130,6 +130,14 @@ const (
 	ReasonBadServerID Reason = "bad_server_id"
 	// ReasonBadTicket: the ticket in a registration request is not a ticket string.
 	ReasonBadTicket Reason = "bad_ticket"
+	// ReasonBadChallenge: the challenge of a registration is malformed, unknown or not authentic.
+	ReasonBadChallenge Reason = "bad_challenge"
+	// ReasonChallengeExpired: the challenge is authentic but past its lifetime; ask for a new one.
+	ReasonChallengeExpired Reason = "challenge_expired"
+	// ReasonBadAttestation: the attestation of a first registration does not verify.
+	ReasonBadAttestation Reason = "bad_attestation"
+	// ReasonBadAssertion: the assertion of a renewal does not verify.
+	ReasonBadAssertion Reason = "bad_assertion"
 )
 
 // Result is a typed answer of the relay: a code plus the optional data that
