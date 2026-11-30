@@ -357,12 +357,6 @@ Still open:
 - That a refused unsigned function URL call is never billed (the phase 0 gate
   tests it).
 - The concurrency quota of the new AWS account in both regions.
-- The content key at sign-out. Section 4 names install, server switch and
-  sign-in; nothing says whether the app deletes the key when the user signs
-  out, or how its server learns to drop its copy and the ticket. The relay has
-  no part in it. Proposal, not decided: the app deletes the key at sign-out,
-  so an alert that still arrives shows the fallback, and asks its server to
-  delete the row. The contract README, section 9, leaves it open.
 - `GET /healthz` through the edge worker. The worker answers with its own
   body (`status` is `ok`, `degraded` or `down`, plus a `regions` member), not
   with the relay's body that the contract README, section 7.4, and

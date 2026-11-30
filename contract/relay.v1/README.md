@@ -669,7 +669,12 @@ never decrypts; it only checks the shape of `e` (6.3). This section is for the l
   stored and whether or not the hand-over to the server succeeds: a server or an account the device has left
   MUST NOT keep a key the device still accepts. Until the server holds the new key, an alert encrypted with
   the previous one cannot be decrypted and shows the fallback; the app repeats the hand-over until it
-  succeeds. What happens to the key at sign-out is not decided (ADR 0001, section 12).
+  succeeds.
+- **Leaving.** At sign-out, on a server switch and when the account is deleted, the app deletes the content
+  key and the ticket from the device and asks its server, while the session is still valid, to delete its
+  copies. An alert that arrives afterwards cannot be decrypted and shows the fallback. The next sign-in
+  makes a new key and registers again. The relay has no part in this: a ticket cannot be revoked and stays
+  usable by the server that holds it until it expires, so only the deleted key protects content.
 - `e = b64( nonce (12 bytes, random, fresh per message) || ciphertext || tag (16 bytes) )`.
 - Additional authenticated data: `app_id || 0x00 || type || 0x00 || kid`, where `type` is the push type
   (`alert`) and the three are the exact strings, UTF-8. The 0x00 bytes are separators; none of the three
