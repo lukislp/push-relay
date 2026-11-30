@@ -28,17 +28,23 @@ the relay delivers it with the publisher's key.
 Phase 0 (foundations). Nothing is deployed yet and the contract `relay.v1` is
 not frozen. The architecture decisions are recorded under `docs/adr/`.
 
-The code is a skeleton: the layers and their CI guards, a plain HTTP server
-with `GET /healthz`, and a container image. There is no push logic yet.
+The relay runs: the domain, the application layer (challenge, register, push,
+app info, health), the HTTP endpoints and two key sources (environment and
+directory) are in place and tested end to end. The two provider adapters, the
+push gateway and the device-attestation verifier, are not there yet, so this
+build serves `challenge`, `apps` and `healthz` and answers `register` and
+`push` with `unavailable` (`handed_off: false`). It never pretends otherwise.
 
 ## Repository layout
 
 ```
-cmd/relay                 wiring only: the plain HTTP entry point
+cmd/relay                 wiring only: configuration from the environment, adapters, server
 internal/core             the domain: no I/O, standard library only
 internal/ports            interfaces: Clock, KeySource, PushGateway, AttestationVerifier
-internal/adapters/...     implementations of ports and entry points (httpserver)
+internal/relay            the application layer: the use cases; imports core and ports only
+internal/adapters/...     implementations of ports and entry points (httpserver, keys, system)
 internal/architecture     tests that guard the layering
+internal/e2e              end-to-end, security and privacy tests over real HTTP servers
 contract/                 relay.v1 (OpenAPI, JSON Schema, test vectors), Apache-2.0
 clients/                  server and app client libraries, Apache-2.0
 docs/                     architecture notes and decision records (docs/adr/)
@@ -58,15 +64,26 @@ golangci-lint run        # linters and the architecture import rules (golangci-l
 reuse lint               # licence check
 ```
 
-Run the relay in a container (listens on `:8080`, override with `PUSH_RELAY_ADDR`):
+Run the relay in a container with the example profile and throwaway keys
+(listens on `:8080`, override with `PUSH_RELAY_ADDR`; every setting is described
+in [docs/ops/running.md](docs/ops/running.md)):
 
 ```sh
 docker build -t push-relay .
-docker run --rm -p 8080:8080 push-relay
-curl http://localhost:8080/healthz   # {"status":"ok"}
+docker run --rm -p 8080:8080 \
+  -v "$PWD/contract/relay.v1/example-profile.json:/profile.json:ro" \
+  -e RELAY_PUBLIC_HOST=push.example.test \
+  -e RELAY_PROFILE_PATH=/profile.json \
+  -e RELAY_KEY_SOURCE=env \
+  -e RELAY_KEY_TICKET__k1="$(openssl rand -base64 32)" \
+  -e RELAY_KEY_CHALLENGE__k1="$(openssl rand -base64 32)" \
+  -e RELAY_KEY_DEVICE_REF__k1="$(openssl rand -base64 32)" \
+  push-relay
+curl http://localhost:8080/healthz                       # {"status":"ok"}
+curl -X POST -H 'Content-Type: application/json' http://localhost:8080/v1/challenge
 ```
 
-Or without a container: `go run ./cmd/relay`.
+Or without a container: set the same variables and `go run ./cmd/relay`.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full checklist.
 
