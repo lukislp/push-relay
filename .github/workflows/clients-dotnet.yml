@@ -1,0 +1,125 @@
+name: clients-dotnet
+
+# Checks for the .NET client library under clients/dotnet/: restore in locked mode, build with warnings
+# as errors, dotnet format, tests (they read the shared vectors of contract/relay.v1/vectors/ in
+# place) with a coverage summary, and a vulnerability check of the dependencies. Nothing is
+# published from here.
+on:
+  pull_request:
+    paths:
+      - "clients/dotnet/**"
+      - "contract/relay.v1/**"
+      - ".github/workflows/clients-dotnet.yml"
+  push:
+    branches: [main]
+    paths:
+      - "clients/dotnet/**"
+      - "contract/relay.v1/**"
+      - ".github/workflows/clients-dotnet.yml"
+  workflow_dispatch:
+
+# One run per pull request or branch tip: a newer push cancels the run it supersedes.
+concurrency:
+  group: clients-dotnet-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Least-privilege default for GITHUB_TOKEN.
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: clients/dotnet
+
+env:
+  # The SDK must not phone home from CI.
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  CI: "true"
+
+jobs:
+  clients-dotnet-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          # setup-dotnet resolves the SDK through the .NET release metadata and downloads it from
+          # the .NET CDN hosts; restore reads the NuGet service index and package downloads.
+          allowed-endpoints: >
+            api.github.com:443
+            api.nuget.org:443
+            builds.dotnet.microsoft.com:443
+            ci.dot.net:443
+            dotnetcli.azureedge.net:443
+            dotnetcli.blob.core.windows.net:443
+            github.com:443
+            objects.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      # CI=true turns on RestoreLockedMode (Directory.Build.props): a csproj that disagrees with its
+      # packages.lock.json fails here instead of silently changing what is built.
+      - name: Restore (locked mode)
+        run: dotnet restore
+      - name: Build (warnings are errors)
+        run: dotnet build --no-restore --configuration Release -warnaserror
+      - name: dotnet format
+        run: dotnet format --no-restore --verify-no-changes
+
+  clients-dotnet-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            api.nuget.org:443
+            builds.dotnet.microsoft.com:443
+            ci.dot.net:443
+            dotnetcli.azureedge.net:443
+            dotnetcli.blob.core.windows.net:443
+            github.com:443
+            objects.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Restore (locked mode)
+        run: dotnet restore
+      - name: Tests with coverage (the vectors are read from contract/relay.v1/vectors)
+        run: dotnet test --no-restore --configuration Release --collect:"XPlat Code Coverage" --results-directory TestResults
+      - name: Coverage summary
+        run: |
+          file="$(find TestResults -name coverage.cobertura.xml | head -n 1)"
+          line="$(grep -o 'line-rate="[0-9.]*"' "$file" | head -n 1 | grep -o '[0-9.]*')"
+          branch="$(grep -o 'branch-rate="[0-9.]*"' "$file" | head -n 1 | grep -o '[0-9.]*')"
+          {
+            echo "### Coverage (.NET client)"
+            echo "Lines: ${line}  Branches: ${branch}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # The managed Ed25519 implementation has no native part; the tests above ran it on ubuntu-latest
+      # (x64) against the contract vectors. `dotnet list package` exits 0 even when it finds
+      # something, so the output is checked.
+      - name: Vulnerable dependencies (direct and transitive)
+        run: |
+          output="$(dotnet list package --vulnerable --include-transitive 2>&1)"
+          echo "$output"
+          if echo "$output" | grep -q "has the following vulnerable packages"; then
+            echo "A dependency has a known vulnerability." >&2
+            exit 1
+          fi
