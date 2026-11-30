@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>PushRelay.Client</RootNamespace>
+    <AssemblyName>PushRelay.Client</AssemblyName>
+    <Description>Server-side client for the relay.v1 push contract: identity, signed envelopes, end-to-end encrypted alert content, typed results.</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <!-- Not published from this repository yet (owner decision). -->
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PushRelay.Client.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Ed25519 (RFC 8032): the .NET base class library has none. Managed code, no native part. -->
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+  </ItemGroup>
+
+</Project>

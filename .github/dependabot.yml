@@ -61,6 +61,21 @@ updates:
       edge-npm:
         patterns:
           - "*"
+  - package-ecosystem: nuget
+    directory: /clients/dotnet
+    schedule:
+      interval: daily
+    commit-message:
+      prefix: "fix(deps)"
+    reviewers:
+      - "lukislp"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 3
+    groups:
+      clients-dotnet-nuget:
+        patterns:
+          - "*"
   # OpenTofu is read as the terraform ecosystem: provider constraints of the root
   # configurations and every module, one PR for all of them.
   - package-ecosystem: terraform
