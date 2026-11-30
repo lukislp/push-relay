@@ -96,14 +96,54 @@ func TestPortsImportOnlyStdlibAndCore(t *testing.T) {
 	}
 }
 
-func TestCoreHasNoAppIdsOrProviderNames(t *testing.T) {
-	for _, file := range goFiles(t, "../core") {
-		src, err := os.ReadFile(file) //nolint:gosec // the path comes from walking internal/core, not from input
-		if err != nil {
-			t.Fatal(err)
+// TestRelayImportsOnlyStdlibCoreAndPorts guards the application layer: it may use the
+// standard library, the domain and the port interfaces, never an adapter, a cloud SDK or a
+// provider SDK. Its own tests are held to the same rule, so a fake cannot smuggle one in.
+func TestRelayImportsOnlyStdlibCoreAndPorts(t *testing.T) {
+	for _, file := range goFiles(t, "../relay") {
+		for _, imp := range importsOf(t, file) {
+			if relayMayImport(imp) {
+				continue
+			}
+			t.Errorf("%s imports %q: internal/relay may import only the standard library, internal/core and internal/ports", file, imp)
 		}
-		if hits := findForbiddenTerms(string(src)); len(hits) > 0 {
-			t.Errorf("%s names an app or provider (%v): that belongs in configuration or an adapter, never in internal/core", file, hits)
+	}
+}
+
+// relayMayImport is the import rule of internal/relay.
+func relayMayImport(imp string) bool {
+	return isStdlib(imp) || imp == modulePath+"/internal/core" || imp == modulePath+"/internal/ports"
+}
+
+func TestCoreAndRelayHaveNoAppIdsOrProviderNames(t *testing.T) {
+	for _, dir := range []string{"../core", "../relay"} {
+		for _, file := range goFiles(t, dir) {
+			src, err := os.ReadFile(file) //nolint:gosec // the path comes from walking internal/core or internal/relay, not from input
+			if err != nil {
+				t.Fatal(err)
+			}
+			if hits := findForbiddenTerms(string(src)); len(hits) > 0 {
+				t.Errorf("%s names an app or provider (%v): that belongs in configuration or an adapter, never in %s", file, hits, dir)
+			}
+		}
+	}
+}
+
+// TestRelayRuleRefusesAnAdapterImport shows the rule has teeth: the imports it must refuse.
+func TestRelayRuleRefusesAnAdapterImport(t *testing.T) {
+	for imp, want := range map[string]bool{
+		"context":                      true,
+		"net/http":                     true,
+		modulePath + "/internal/core":  true,
+		modulePath + "/internal/ports": true,
+		modulePath + "/internal/adapters/httpserver": false,
+		modulePath + "/internal/adapters/keys":       false,
+		modulePath + "/cmd/relay":                    false,
+		"github.com/aws/aws-sdk-go-v2":               false,
+		"golang.org/x/crypto/ssh":                    false,
+	} {
+		if got := relayMayImport(imp); got != want {
+			t.Errorf("relayMayImport(%q) = %v, want %v", imp, got, want)
 		}
 	}
 }
