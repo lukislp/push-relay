@@ -421,7 +421,7 @@ func TestServiceErrorsMapToTypedErrorsWithTheRightRetryability(t *testing.T) {
 
 func TestExpiredSessionTokenSucceedsOnTheNextCallWhenTheEnvironmentWasRefreshed(t *testing.T) {
 	f := newFake(t)
-	fresh := testCreds{"AKIDTESTFRESH000001", "TESTONLY-fresh-secret/0123456789abcdefghij","TESTONLY-FRESH-SESSION-TOKEN-0123456789abcdef"}
+	fresh := testCreds{"AKIDTESTFRESH000001", "TESTONLY-fresh-secret/0123456789abcdefghij", "TESTONLY-FRESH-SESSION-TOKEN-0123456789abcdef"}
 	f.secrets[fresh.akid] = fresh
 	env := newEnv(defaultCreds)
 	_, v := symKey(3)
@@ -442,7 +442,7 @@ func TestExpiredSessionTokenSucceedsOnTheNextCallWhenTheEnvironmentWasRefreshed(
 
 func TestCredentialsAreReadAtCallTime(t *testing.T) {
 	f := newFake(t)
-	second := testCreds{"AKIDTESTSECOND00002", "TESTONLY-second-secret/0123456789abcdefghij","TESTONLY-SECOND-SESSION-TOKEN-0123456789abcdef"}
+	second := testCreds{"AKIDTESTSECOND00002", "TESTONLY-second-secret/0123456789abcdefghij", "TESTONLY-SECOND-SESSION-TOKEN-0123456789abcdef"}
 	f.secrets[second.akid] = second
 	env := newEnv(defaultCreds)
 	_, v := symKey(3)
