@@ -121,15 +121,18 @@ variable "timeout_seconds" {
 variable "alarms" {
   description = <<-EOT
     Optional CloudWatch alarms. Everything is off by default so the free alarm quota can be budgeted per account.
-    functions: which of "register" and "push" get alarms. throttles: alarm on Throttles. invocations_per_day: alarm
+    functions: which of "register" and "push" get alarms. throttles: alarm on Throttles. errors: alarm on Errors (function
+    errors only, over 5 minutes; typed relay results are 200s and not counted). invocations_per_day: alarm
     when the daily sum of Invocations exceeds the threshold (period 86400 s, one evaluation period, which is inside
     the 7-day limit of period times evaluation periods).
   EOT
   type = object({
     functions                     = optional(set(string), [])
     throttles                     = optional(bool, false)
+    errors                        = optional(bool, false)
     invocations_per_day           = optional(bool, false)
     throttle_threshold            = optional(number, 1)
+    error_threshold               = optional(number, 3)
     invocations_per_day_threshold = optional(number, 10000)
   })
   default = {}
@@ -144,6 +147,18 @@ variable "alarm_action_arns" {
   description = "ARNs (an SNS topic in the same region) notified when an alarm fires. Empty means the alarms only change state."
   type        = list(string)
   default     = []
+}
+
+variable "alarm_email" {
+  description = "E-mail address that receives the alarm notifications. Empty (the default) creates no topic and no subscription. Sensitive: never committed, shown as (sensitive value) in plans. AWS mails a confirmation link that the recipient must click once per region."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = var.alarm_email == "" || can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.alarm_email))
+    error_message = "alarm_email must be empty or an e-mail address."
+  }
 }
 
 variable "permissions_boundary_arn" {

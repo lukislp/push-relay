@@ -6,7 +6,8 @@ OpenTofu code for the push relay on AWS. The decisions are in
 
 | Path | Purpose |
 | --- | --- |
-| `modules/aws-lambda-instance` | One app instance in one region: `register` and `push` functions, function URLs (`AWS_IAM`), reserved concurrency, execution roles, resource policies, optional alarms. The AWS runtime is this one module. |
+| `modules/aws-lambda-instance` | One app instance in one region: `register` and `push` functions, function URLs (`AWS_IAM`), reserved concurrency, execution roles, resource policies, optional alarms and e-mail notification. The AWS runtime is this one module. |
+| `modules/aws-relay-dashboard` | One CloudWatch dashboard per app showing both functions in both regions. |
 | `modules/aws-edge-principal` | The per-app IAM user of the Cloudflare Worker. No access key. |
 | `modules/aws-account-baseline` | Once per account: GitHub OIDC provider, deploy role, state bucket, 1 USD budget. |
 | `bootstrap` | The one-time local-state run that creates the baseline. |
@@ -63,7 +64,8 @@ what a deployed function can read, it cannot judge the code that is deployed.
    | `app_id` | yes |
    | `profile_path` | yes |
    | `register_reserved_concurrency`, `push_reserved_concurrency` | usually |
-   | `alarms`, `alarm_action_arns_*` | optional; mind the free alarm quota |
+   | `alarms`, `alarm_action_arns_*` | optional; on by default (8 alarms); mind the free alarm quota |
+   | `alarm_email` | sensitive; GitHub environment secret `ALARM_EMAIL`; empty means no subscription |
    | `account_id`, `primary_region`, `secondary_region`, `name_prefix` | no, same account |
 
 3. The state key is passed at `tofu init` (`-backend-config="key=live/<app_id>/terraform.tfstate"`),

@@ -18,6 +18,11 @@ name: Deploy infra
 #   TF_VAR_push_reserved_concurrency   per-app values (profile_path is where the profile lies in the
 #                                      package, for example /var/task/profiles/studyatrium.json;
 #                                      public_host is the host name servers sign)
+# Environment secrets (optional; the repository and its logs are public):
+#   ALARM_EMAIL                  address of the alarm e-mail subscription (TF_VAR_alarm_email, sensitive:
+#                                plans show it as a sensitive value); empty creates no subscription
+#   PLAN_ENCRYPTION_PASSPHRASE   24 or more letters and digits; encrypts the saved plan artifact, required
+#                                as soon as ALARM_EMAIL is set
 on:
   workflow_dispatch:
     inputs:
@@ -67,6 +72,9 @@ jobs:
       TF_VAR_public_host: ${{ vars.TF_VAR_public_host }}
       TF_VAR_register_reserved_concurrency: ${{ vars.TF_VAR_register_reserved_concurrency }}
       TF_VAR_push_reserved_concurrency: ${{ vars.TF_VAR_push_reserved_concurrency }}
+      # Secrets, not variables: the repository and its logs are public. Both are optional.
+      TF_VAR_alarm_email: ${{ secrets.ALARM_EMAIL }}
+      PLAN_PASSPHRASE: ${{ secrets.PLAN_ENCRYPTION_PASSPHRASE }}
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -93,6 +101,8 @@ jobs:
             iam.amazonaws.com:443
             monitoring.eu-central-1.amazonaws.com:443
             monitoring.eu-west-1.amazonaws.com:443
+            sns.eu-central-1.amazonaws.com:443
+            sns.eu-west-1.amazonaws.com:443
       - name: Refuse to run before the environment is configured
         env:
           ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -163,6 +173,31 @@ jobs:
             echo "TF_VAR_app_id=$APP"
           } >> "$GITHUB_ENV"
 
+      # The saved plan carries every variable value, including the sensitive alarm address, and it is
+      # uploaded as an artifact that anyone who can read this public repository can download. With a
+      # passphrase, OpenTofu encrypts the plan file (AES-GCM, key derived with PBKDF2), so the artifact is
+      # useless without the secret. The address is only accepted together with the passphrase.
+      - name: Configure plan encryption
+        run: |
+          set -euo pipefail
+          if [ -z "$PLAN_PASSPHRASE" ]; then
+            if [ -n "$TF_VAR_alarm_email" ]; then
+              echo "::error::secret ALARM_EMAIL needs the secret PLAN_ENCRYPTION_PASSPHRASE: the saved plan would otherwise expose the address in a public artifact"
+              exit 1
+            fi
+            exit 0
+          fi
+          if ! [[ "$PLAN_PASSPHRASE" =~ ^[A-Za-z0-9]{24,}$ ]]; then
+            echo "::error::PLAN_ENCRYPTION_PASSPHRASE must be at least 24 letters and digits"
+            exit 1
+          fi
+          {
+            echo 'TF_ENCRYPTION<<END_OF_TF_ENCRYPTION'
+            printf 'key_provider "pbkdf2" "plan" {\n  passphrase = "%s"\n}\n' "$PLAN_PASSPHRASE"
+            printf 'method "aes_gcm" "plan" {\n  keys = key_provider.pbkdf2.plan\n}\n'
+            printf 'plan {\n  method   = method.aes_gcm.plan\n  enforced = true\n}\n'
+            echo 'END_OF_TF_ENCRYPTION'
+          } >> "$GITHUB_ENV"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -207,6 +242,9 @@ jobs:
       TF_VAR_public_host: ${{ vars.TF_VAR_public_host }}
       TF_VAR_register_reserved_concurrency: ${{ vars.TF_VAR_register_reserved_concurrency }}
       TF_VAR_push_reserved_concurrency: ${{ vars.TF_VAR_push_reserved_concurrency }}
+      # Secrets, not variables: the repository and its logs are public. Both are optional.
+      TF_VAR_alarm_email: ${{ secrets.ALARM_EMAIL }}
+      PLAN_PASSPHRASE: ${{ secrets.PLAN_ENCRYPTION_PASSPHRASE }}
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -227,6 +265,8 @@ jobs:
             iam.amazonaws.com:443
             monitoring.eu-central-1.amazonaws.com:443
             monitoring.eu-west-1.amazonaws.com:443
+            sns.eu-central-1.amazonaws.com:443
+            sns.eu-west-1.amazonaws.com:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -238,6 +278,31 @@ jobs:
         with:
           name: tfplan-${{ inputs.app }}
           path: .deploy
+      # The saved plan carries every variable value, including the sensitive alarm address, and it is
+      # uploaded as an artifact that anyone who can read this public repository can download. With a
+      # passphrase, OpenTofu encrypts the plan file (AES-GCM, key derived with PBKDF2), so the artifact is
+      # useless without the secret. The address is only accepted together with the passphrase.
+      - name: Configure plan encryption
+        run: |
+          set -euo pipefail
+          if [ -z "$PLAN_PASSPHRASE" ]; then
+            if [ -n "$TF_VAR_alarm_email" ]; then
+              echo "::error::secret ALARM_EMAIL needs the secret PLAN_ENCRYPTION_PASSPHRASE: the saved plan would otherwise expose the address in a public artifact"
+              exit 1
+            fi
+            exit 0
+          fi
+          if ! [[ "$PLAN_PASSPHRASE" =~ ^[A-Za-z0-9]{24,}$ ]]; then
+            echo "::error::PLAN_ENCRYPTION_PASSPHRASE must be at least 24 letters and digits"
+            exit 1
+          fi
+          {
+            echo 'TF_ENCRYPTION<<END_OF_TF_ENCRYPTION'
+            printf 'key_provider "pbkdf2" "plan" {\n  passphrase = "%s"\n}\n' "$PLAN_PASSPHRASE"
+            printf 'method "aes_gcm" "plan" {\n  keys = key_provider.pbkdf2.plan\n}\n'
+            printf 'plan {\n  method   = method.aes_gcm.plan\n  enforced = true\n}\n'
+            echo 'END_OF_TF_ENCRYPTION'
+          } >> "$GITHUB_ENV"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}

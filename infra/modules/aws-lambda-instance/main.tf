@@ -40,6 +40,13 @@ locals {
 
   alarm_throttles = var.alarms.throttles ? var.alarms.functions : toset([])
   alarm_invokes   = var.alarms.invocations_per_day ? var.alarms.functions : toset([])
+  alarm_errors    = var.alarms.errors ? var.alarms.functions : toset([])
+
+  # Whether an e-mail address was given. Only this boolean is used for count: the address itself is a
+  # sensitive value and never reaches a plan or a log (public repository, public Actions logs).
+  notify_by_email = nonsensitive(var.alarm_email != "")
+
+  alarm_actions = concat(var.alarm_action_arns, [for t in aws_sns_topic.alarms : t.arn])
 }
 
 resource "aws_iam_role" "exec" {
@@ -186,7 +193,7 @@ resource "aws_cloudwatch_metric_alarm" "throttles" {
   threshold           = var.alarms.throttle_threshold
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = var.alarm_action_arns
+  alarm_actions       = local.alarm_actions
   tags                = var.tags
 }
 
@@ -204,6 +211,46 @@ resource "aws_cloudwatch_metric_alarm" "invocations_per_day" {
   threshold           = var.alarms.invocations_per_day_threshold
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = var.alarm_action_arns
+  alarm_actions       = local.alarm_actions
   tags                = var.tags
+}
+
+resource "aws_cloudwatch_metric_alarm" "errors" {
+  for_each = local.alarm_errors
+
+  alarm_name = "${var.name_prefix}-${var.app_id}-${each.key}-errors"
+  # The Errors metric counts invocations that ended in a function error (crash, timeout, failed start).
+  # Typed relay results are HTTP 200 answers of a healthy function and are not counted.
+  alarm_description   = "Function errors (not typed relay results) of the ${each.key} function."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  dimensions          = { FunctionName = aws_lambda_function.this[each.key].function_name }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = var.alarms.error_threshold
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_actions
+  tags                = var.tags
+}
+
+# Alarm notifications by e-mail. The topic lives in the region of its alarms (an alarm can only notify a
+# topic of its own region), so each region gets one topic and one subscription.
+# The address is supplied as a sensitive variable; OpenTofu shows it as "(sensitive value)" in plans.
+# Every e-mail subscription stays "pending" until the recipient clicks the confirmation link AWS mails.
+#trivy:ignore:AVD-AWS-0095 SSE needs a customer-managed key for CloudWatch alarms to publish (the AWS-managed alias/aws/sns key policy does not allow it) and customer-managed KMS keys are forbidden (cost, ADR 0001). The topic carries alarm names and states only.
+resource "aws_sns_topic" "alarms" {
+  count = local.notify_by_email ? 1 : 0
+
+  name = "${var.name_prefix}-${var.app_id}-alarms"
+  tags = var.tags
+}
+
+resource "aws_sns_topic_subscription" "email" {
+  count = local.notify_by_email ? 1 : 0
+
+  topic_arn = aws_sns_topic.alarms[0].arn
+  protocol  = "email"
+  endpoint  = var.alarm_email
 }

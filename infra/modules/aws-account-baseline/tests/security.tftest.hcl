@@ -335,3 +335,35 @@ run "budget_alert_is_one_dollar_and_mails_the_owner" {
     error_message = "Every notification must reach the configured address at 100 percent of the budget."
   }
 }
+
+run "deploy_role_may_manage_only_prefixed_dashboards_and_alarm_topics" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Sid == "ManageOwnDashboards"
+      && s.Resource == "arn:aws:cloudwatch::123456789012:dashboard/push-relay-*"
+      && toset(s.Action) == toset(["cloudwatch:PutDashboard", "cloudwatch:GetDashboard", "cloudwatch:DeleteDashboards"])
+    ])
+    error_message = "Dashboards must be manageable only under the name prefix, with exactly put, get and delete."
+  }
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Sid == "ManageOwnAlarmTopicsAndSubscriptions"
+      && s.Resource == "arn:aws:sns:*:123456789012:push-relay-*"
+      && alltrue([for a in s.Action : startswith(a, "sns:")])
+      && !contains(s.Action, "sns:Publish")
+    ])
+    error_message = "SNS must be manageable only for topics under the name prefix, and the deploy role must not publish."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      alltrue([for a in flatten([s.Action]) : !endswith(a, "*")])
+      if s.Effect == "Allow"
+    ])
+    error_message = "No Allow statement may use a wildcard action."
+  }
+}

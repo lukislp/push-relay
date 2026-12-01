@@ -151,6 +151,18 @@ pipeline.
 6. Confirm the budget exists and the e-mail address is right:
    `aws budgets describe-budgets --account-id <ACCOUNT_ID> --query 'Budgets[].[BudgetName,BudgetLimit]'`.
 
+**Adding permissions later.** The deploy role's policy lives in the baseline module, so a change to it
+(for example the CloudWatch dashboard and SNS statements for monitoring) is applied the same way,
+locally, with the same tfvars file; the pipeline cannot change its own role:
+
+```sh
+cd infra/bootstrap
+tofu init
+tofu plan  -var-file=/path/outside/repo/bootstrap.tfvars -out=bootstrap.tfplan
+tofu apply bootstrap.tfplan
+```
+
+Read the plan first: only `aws_iam_role_policy.deploy` should change.
 ## 4. Keys into SSM Parameter Store (owner only)
 
 OpenTofu never sees a key. It only grants each function read access to its
@@ -325,9 +337,47 @@ gh variable set TF_VAR_register_reserved_concurrency --env production --body "2"
 gh variable set TF_VAR_push_reserved_concurrency     --env production --body "5"
 ```
 
-There are no repository or environment secrets: the pipeline authenticates
-through OIDC only. Until these variables exist, the workflow stops at its first
-step.
+The pipeline authenticates through OIDC only; AWS credentials are never stored. Until these
+variables exist, the workflow stops at its first step.
+
+Two **optional environment secrets** switch on the alarm notification. They are secrets, not
+variables, because the repository and its Actions logs are public:
+
+```sh
+# Address of the alarm e-mail subscription. Read as TF_VAR_alarm_email; the variable is sensitive, so
+# plans and logs show "(sensitive value)". Without it no topic and no subscription are created.
+gh secret set ALARM_EMAIL --env production
+# Encrypts the saved plan. A saved plan contains every variable value, and the workflow uploads it as an
+# artifact that anyone who can read the repository can download. 24 or more letters and digits; the
+# workflow refuses to run with ALARM_EMAIL but without it. Generate one: openssl rand -hex 16 (32 characters).
+gh secret set PLAN_ENCRYPTION_PASSPHRASE --env production
+```
+
+`gh secret set` without `--body` asks for the value on standard input, so it stays out of the shell
+history. AWS sends a confirmation e-mail **per region** (two topics: an alarm can only notify a topic of
+its own region); the subscription stays pending, and no alarm mail is delivered, until the link in each is
+clicked. Check with `aws sns list-subscriptions-by-topic --region <region> --topic-arn <arn>`
+(`SubscriptionArn` is a real ARN once confirmed, `PendingConfirmation` before).
+
+## Monitoring: dashboard and alarms
+
+Each app gets one CloudWatch dashboard `push-relay-APP` in the primary region. It has one row per metric
+(Invocations, Errors, Throttles as sums, Duration as p50 and p99, ConcurrentExecutions as maximum), the
+`register` function on the left and `push` on the right, with one series per region (the dashboard reads
+the secondary region's metrics through the per-metric `region` option). Period 5 minutes. It uses built-in
+Lambda metrics only: no log group, no custom metric.
+
+Alarms (per function and region, 5-minute period, `treat_missing_data = notBreaching`):
+
+| Alarm | Fires when | Why |
+| --- | --- | --- |
+| `push-relay-APP-FUNCTION-throttles` | Throttles >= 1 | Reserved concurrency is exhausted: calls are being refused. |
+| `push-relay-APP-FUNCTION-errors` | Errors >= 3 | `Errors` counts only function errors (crash, timeout, failed start); typed relay results are HTTP 200 and are not counted. Three rather than one so a single transient failure does not mail; a real fault repeats within five minutes. |
+
+That is 2 alarms x 2 functions x 2 regions = 8 per app. The free tier covers 10 standard alarms and 3
+dashboards per account, so the first app fits; a second app does not unless its `alarms` are narrowed
+(see the bookkeeping below). Re-applying the baseline is needed once because the deploy role's policy gained
+the CloudWatch dashboard and SNS statements (section 3, "Adding permissions later").
 
 ## 7. The Worker's access key (owner only)
 
@@ -526,8 +576,9 @@ malicious approved deploy.
 
 ## Free-tier bookkeeping across apps
 
-CloudWatch alarms and Lambda concurrency are per account. Each app's `alarms`
-variable is off by default. Before enabling alarms for a further app, add up
+CloudWatch alarms and Lambda concurrency are per account. The first app's `alarms` default is
+on (8 alarms of the free 10); a further app needs them narrowed or switched off
+(`alarms = { functions = [] }`) unless the quota is paid for. Before enabling alarms for a further app, add up
 `tofu output alarm_count` of every app and compare the total with the free alarm
 quota shown on the CloudWatch pricing page. Also add up the reserved
 concurrency of all apps per region: the sum plus 100 must stay below the

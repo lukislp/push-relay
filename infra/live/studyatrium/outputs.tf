@@ -30,3 +30,7 @@ output "permissions_boundaries" {
     edge      = local.edge_boundary_arn
   }
 }
+output "dashboard_name" {
+  description = "CloudWatch dashboard of this app (in the primary region)."
+  value       = module.dashboard.dashboard_name
+}
