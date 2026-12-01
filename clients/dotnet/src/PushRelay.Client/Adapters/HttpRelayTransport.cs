@@ -44,10 +44,17 @@ public sealed class HttpRelayTransport : IRelayTransport
             throw new ArgumentException("The relay address must be an absolute https address.", nameof(relayAddress));
         }
 
+        // Uri writes the host in lower case and leaves the port out when it is the scheme's default, so
+        // https://Push.Example.org:443/ gives push.example.org: the form the relay verifies (README 6.1).
         string host = relayAddress.Authority;
         if (!Syntax.IsHost(host) || !string.IsNullOrEmpty(relayAddress.UserInfo))
         {
             throw new ArgumentException("The relay address has an invalid host.", nameof(relayAddress));
+        }
+
+        if (!Syntax.IsCanonicalHost(host))
+        {
+            throw new ArgumentException("The relay address does not give a host in the form the relay verifies: lower case, no port 443.", nameof(relayAddress));
         }
 
         _options = options ?? new HttpRelayTransportOptions();

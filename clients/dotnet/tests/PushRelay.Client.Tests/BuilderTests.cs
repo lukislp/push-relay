@@ -389,10 +389,14 @@ public class LiveActivityBuilderTests
     [Fact]
     public void AStateNestedDeeperThanTheLimitIsRefused()
     {
-        string deep = string.Concat(Enumerable.Repeat("{\"a\":", 13)) + "1" + new string('}', 13);
+        // README section 1, rule 6 and 6.3: the whole envelope has at most 16 levels and the state sits at
+        // level 2, so a value in it may reach level 16: 14 levels below the state object itself.
+        string deep = string.Concat(Enumerable.Repeat("{\"a\":", 15)) + "1" + new string('}', 15);
         Assert.Throws<ArgumentException>(() => Sign(LiveActivityPush.Update(Token, deep)));
-        string ok = string.Concat(Enumerable.Repeat("{\"a\":", 12)) + "1" + new string('}', 12);
-        Assert.NotNull(Sign(LiveActivityPush.Update(Token, ok)));
+        string ok = string.Concat(Enumerable.Repeat("{\"a\":", 14)) + "1" + new string('}', 14);
+        SignedEnvelope signed = Sign(LiveActivityPush.Update(Token, ok));
+        Assert.Equal(ScanStatus.Ok, JsonScanner.Scan(signed.Body.Span, 16, allowNull: false));
+        Assert.Equal(ScanStatus.Malformed, JsonScanner.Scan(signed.Body.Span, 15, allowNull: false));
     }
 
     [Fact]
@@ -551,7 +555,8 @@ public class ResultParsingTests
             Assert.Equal(new PushOutcome.Rejected(reason), outcome);
         }
 
-        Assert.Equal(20, Enum.GetValues<RejectReason>().Length);
+        // The 24 reasons of README section 7.1 (the last four are those of a registration).
+        Assert.Equal(24, Enum.GetValues<RejectReason>().Length);
     }
 
     [Fact]

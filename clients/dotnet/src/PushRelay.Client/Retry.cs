@@ -31,7 +31,10 @@ public abstract record RetryDecision
     /// <summary>Do not send again.</summary>
     public sealed record GiveUp : RetryDecision;
 
-    /// <summary>Send again at once, signed with the relay's time as the reference (once).</summary>
+    /// <summary>
+    /// Send again at once, with <c>ts</c> taken from the relay's time for this one retry (see <see cref="ClockCorrection"/>;
+    /// the sender checks that the time is within 24 hours of its own clock first).
+    /// </summary>
     /// <param name="RelayTime">The relay's clock, Unix seconds.</param>
     public sealed record RetryWithRelayTime(long RelayTime) : RetryDecision;
 
@@ -131,20 +134,34 @@ public sealed class RetryingSender
         ArgumentNullException.ThrowIfNull(request);
         int attempts = 0;
         bool clockRetried = false;
-        long clockOffset = 0;
+
+        // The correction of README section 7 ("Using relay_time") belongs to exactly one retry: it is
+        // kept here only until that retry is signed and never as an offset for later attempts.
+        (long RelayTime, long LocalAtAnswer)? pendingCorrection = null;
 
         while (true)
         {
             attempts++;
-            SignedEnvelope envelope = _client.Sign(request, _clock.UnixSeconds() + clockOffset);
+            long timestamp = pendingCorrection is { } p
+                ? ClockCorrection.CorrectedTimestamp(p.RelayTime, p.LocalAtAnswer, _clock.UnixSeconds())
+                : _clock.UnixSeconds();
+            pendingCorrection = null;
+            SignedEnvelope envelope = _client.Sign(request, timestamp);
             PushOutcome outcome = await _client.SendAsync(envelope, cancellationToken).ConfigureAwait(false);
 
             RetryDecision decision = RetryPolicy.Decide(outcome, request.Type, attempts, clockRetried, _options, NextJitter());
             switch (decision)
             {
                 case RetryDecision.RetryWithRelayTime r:
+                    long answeredAt = _clock.UnixSeconds();
+                    if (!ClockCorrection.IsUsable(r.RelayTime, answeredAt))
+                    {
+                        // More than 24 hours from the local clock: ignored, handled like rejected.
+                        return new SendReport(outcome, new ServerAction.DoNotRetryRelayTimeIgnored(r.RelayTime), attempts);
+                    }
+
                     clockRetried = true;
-                    clockOffset = r.RelayTime - _clock.UnixSeconds();
+                    pendingCorrection = (r.RelayTime, answeredAt);
                     break;
                 case RetryDecision.RetryAfterDelay d:
                     await _delay.DelayAsync(d.Delay, cancellationToken).ConfigureAwait(false);

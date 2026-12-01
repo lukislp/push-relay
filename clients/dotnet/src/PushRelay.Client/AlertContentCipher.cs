@@ -148,7 +148,7 @@ public static class AlertContentCipher
     private static DecryptedAlert? ParsePlaintext(byte[] padded)
     {
         // Authenticated first (done), parsed second. Trailing spaces are insignificant JSON whitespace.
-        if (JsonScanner.Scan(padded, 16, allowNull: false) != ScanStatus.Ok)
+        if (JsonScanner.Scan(padded, Limits.MaxJsonLevel, allowNull: false) != ScanStatus.Ok)
         {
             return null;
         }

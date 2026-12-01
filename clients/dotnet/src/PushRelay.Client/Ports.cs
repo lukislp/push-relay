@@ -37,8 +37,10 @@ public interface IRelayTransport
 {
     /// <summary>
     /// The host the transport sends to, as it is written in the request (host name, with a port if one is
-    /// part of it). The envelope signature covers this value, so the signature binds an envelope to one
-    /// relay instance.
+    /// part of it), in lower case and without the port when it is 443, the default of https (README
+    /// section 6.1): <c>push.example.org</c>, <c>push.example.org:8443</c>. The envelope signature covers
+    /// this value, so the signature binds an envelope to one relay instance. <see cref="RelayClient.Sign"/>
+    /// refuses a host in any other form, because the relay would not verify it.
     /// </summary>
     string Host { get; }
 

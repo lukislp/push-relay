@@ -191,7 +191,7 @@ internal static class BufferWriterExtensions
         if (status != ScanStatus.Ok)
         {
             throw new ArgumentException(
-                $"{name} must be one JSON object without duplicate keys, null values, bad numbers or more than {Limits.MaxEmbeddedJsonDepth} levels ({status}).",
+                $"{name} must be one JSON object without duplicate keys, null values, bad numbers or nesting that takes the envelope past {Limits.MaxJsonLevel} levels, that is more than {Limits.MaxEmbeddedJsonDepth} levels inside it ({status}).",
                 name);
         }
 
