@@ -18,11 +18,13 @@ package_hash = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 register_reserved_concurrency = 2
 push_reserved_concurrency     = 5
 
-# Optional. Count the alarms against the account-wide free quota first.
+# Alarms (Throttles and Errors on both functions) are on by default: 8 alarms per app. Narrow them if the
+# account-wide free quota of 10 is needed elsewhere.
 # alarms = {
 #   functions           = ["push"]
-#   throttles           = true
 #   invocations_per_day = true
 # }
+# The alarm e-mail address is a sensitive value that is never committed: supply it as TF_VAR_alarm_email
+# (the pipeline reads the GitHub environment secret ALARM_EMAIL). Empty means no subscription.
 # alarm_action_arns_primary   = ["arn:aws:sns:eu-central-1:000000000000:push-relay-alarms"]
 # alarm_action_arns_secondary = ["arn:aws:sns:eu-west-1:000000000000:push-relay-alarms"]

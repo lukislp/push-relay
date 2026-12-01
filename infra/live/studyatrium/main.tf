@@ -30,6 +30,7 @@ module "primary" {
   push_reserved_concurrency     = var.push_reserved_concurrency
   alarms                        = var.alarms
   alarm_action_arns             = var.alarm_action_arns_primary
+  alarm_email                   = var.alarm_email
 }
 
 module "secondary" {
@@ -51,6 +52,22 @@ module "secondary" {
   push_reserved_concurrency     = var.push_reserved_concurrency
   alarms                        = var.alarms
   alarm_action_arns             = var.alarm_action_arns_secondary
+  alarm_email                   = var.alarm_email
+}
+
+# One dashboard for the app. It lives in the primary region and reads the metrics of both regions.
+module "dashboard" {
+  source = "../../modules/aws-relay-dashboard"
+
+  providers = { aws = aws.primary }
+
+  app_id      = var.app_id
+  name_prefix = var.name_prefix
+  region      = var.primary_region
+  function_names_by_region = {
+    (var.primary_region)   = module.primary.function_names
+    (var.secondary_region) = module.secondary.function_names
+  }
 }
 
 # IAM is global; the user lives in the primary region's provider.

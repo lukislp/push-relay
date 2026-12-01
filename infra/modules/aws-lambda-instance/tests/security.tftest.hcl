@@ -2,6 +2,11 @@
 # provider is mocked. Each run name states the claim it protects.
 
 mock_provider "aws" {
+  mock_resource "aws_sns_topic" {
+    defaults = {
+      arn = "arn:aws:sns:eu-central-1:123456789012:push-relay-mock-alarms"
+    }
+  }
   mock_resource "aws_iam_role" {
     defaults = {
       arn = "arn:aws:iam::123456789012:role/mock"
@@ -419,4 +424,97 @@ run "a_host_with_a_non_default_port_is_accepted" {
     condition     = alltrue([for f in aws_lambda_function.this : one(f.environment).variables["RELAY_PUBLIC_HOST"] == "push.example.org:8443"])
     error_message = "A port that is not the default is part of the signed host."
   }
+}
+
+run "errors_and_throttles_alarms_exist_per_function_with_the_documented_thresholds" {
+  command = plan
+
+  variables {
+    alarms = {
+      functions = ["register", "push"]
+      throttles = true
+      errors    = true
+    }
+  }
+
+  assert {
+    condition     = output.alarm_count == 4 && length(aws_cloudwatch_metric_alarm.throttles) == 2 && length(aws_cloudwatch_metric_alarm.errors) == 2
+    error_message = "Two alarm kinds on two functions are four alarms."
+  }
+  assert {
+    condition = alltrue([
+      for a in values(aws_cloudwatch_metric_alarm.throttles) :
+      a.metric_name == "Throttles" && a.statistic == "Sum" && a.period == 300 && a.evaluation_periods == 1
+      && a.threshold == 1 && a.comparison_operator == "GreaterThanOrEqualToThreshold" && a.treat_missing_data == "notBreaching"
+    ])
+    error_message = "Throttles: sum >= 1 within 5 minutes, missing data not breaching."
+  }
+  assert {
+    condition = alltrue([
+      for a in values(aws_cloudwatch_metric_alarm.errors) :
+      a.metric_name == "Errors" && a.namespace == "AWS/Lambda" && a.statistic == "Sum" && a.period == 300 && a.evaluation_periods == 1
+      && a.threshold == 3 && a.comparison_operator == "GreaterThanOrEqualToThreshold" && a.treat_missing_data == "notBreaching"
+    ])
+    error_message = "Errors: sum >= 3 within 5 minutes, missing data not breaching."
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors["push"].alarm_name == "push-relay-example-push-errors" && aws_cloudwatch_metric_alarm.throttles["register"].alarm_name == "push-relay-example-register-throttles"
+    error_message = "Alarm names follow prefix, app, function and kind, so the deploy role's name scope covers them."
+  }
+}
+
+run "no_topic_and_no_subscription_without_an_address" {
+  command = plan
+
+  variables {
+    alarms = { functions = ["push"], errors = true }
+  }
+
+  assert {
+    condition     = length(aws_sns_topic.alarms) == 0 && length(aws_sns_topic_subscription.email) == 0
+    error_message = "An empty alarm_email must create no topic and no subscription."
+  }
+  assert {
+    condition     = alltrue([for a in values(aws_cloudwatch_metric_alarm.errors) : length(a.alarm_actions) == 0])
+    error_message = "Without an address the alarms only change state."
+  }
+}
+
+run "an_address_creates_one_topic_and_one_email_subscription_that_the_alarms_notify" {
+  command = plan
+
+  variables {
+    alarm_email = "alerts@example.invalid"
+    alarms = {
+      functions = ["register", "push"]
+      throttles = true
+      errors    = true
+    }
+  }
+
+  assert {
+    condition     = length(aws_sns_topic.alarms) == 1 && length(aws_sns_topic_subscription.email) == 1
+    error_message = "One topic and one subscription per region."
+  }
+  assert {
+    condition     = aws_sns_topic.alarms[0].name == "push-relay-example-alarms" && aws_sns_topic_subscription.email[0].protocol == "email"
+    error_message = "The subscription must be an e-mail subscription on the instance's topic."
+  }
+  assert {
+    condition = alltrue([
+      for a in concat(values(aws_cloudwatch_metric_alarm.throttles), values(aws_cloudwatch_metric_alarm.errors)) :
+      length(a.alarm_actions) == 1
+    ])
+    error_message = "Every alarm must notify the topic."
+  }
+}
+
+run "a_malformed_alarm_address_is_rejected" {
+  command = plan
+
+  variables {
+    alarm_email = "not-an-address"
+  }
+
+  expect_failures = [var.alarm_email]
 }

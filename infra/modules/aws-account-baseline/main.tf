@@ -226,6 +226,27 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "*"
       },
       {
+        # Dashboards support resource-level permissions; the ARN has no region part. aws_cloudwatch_dashboard
+        # reads with GetDashboard, so ListDashboards (no resource-level support) is not needed.
+        Sid      = "ManageOwnDashboards"
+        Effect   = "Allow"
+        Action   = ["cloudwatch:PutDashboard", "cloudwatch:GetDashboard", "cloudwatch:DeleteDashboards"]
+        Resource = "arn:aws:cloudwatch::${var.account_id}:dashboard/${var.name_prefix}-*"
+      },
+      {
+        # Alarm notification topics and their e-mail subscription, named by the prefix. Topics and
+        # subscriptions are addressed by the topic ARN, so the prefix scope covers both.
+        Sid    = "ManageOwnAlarmTopicsAndSubscriptions"
+        Effect = "Allow"
+        Action = [
+          "sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes",
+          "sns:TagResource", "sns:UntagResource", "sns:ListTagsForResource",
+          "sns:Subscribe", "sns:Unsubscribe", "sns:GetSubscriptionAttributes", "sns:SetSubscriptionAttributes",
+          "sns:ListSubscriptionsByTopic",
+        ]
+        Resource = "arn:aws:sns:*:${var.account_id}:${var.name_prefix}-*"
+      },
+      {
         # Keys are placed by the owner and are never visible to the pipeline.
         Sid      = "DenyReadingKeyParameters"
         Effect   = "Deny"

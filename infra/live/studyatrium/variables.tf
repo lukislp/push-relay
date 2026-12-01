@@ -60,17 +60,29 @@ variable "push_reserved_concurrency" {
 }
 
 variable "alarms" {
-  description = "Optional alarms per region (see the aws-lambda-instance module). Off by default so the free alarm quota can be budgeted per account."
+  description = <<-EOT
+    Alarms per region (see the aws-lambda-instance module). On by default for both functions: Throttles
+    (>= 1 in 5 minutes) and Errors (>= 3 in 5 minutes), 4 alarms per region, 8 per app, which fits the free
+    quota of 10 per account only while no other app uses alarms (docs/ops/aws-setup.md, free-tier bookkeeping).
+  EOT
   type = object({
-    functions                     = optional(set(string), [])
-    throttles                     = optional(bool, false)
+    functions                     = optional(set(string), ["register", "push"])
+    throttles                     = optional(bool, true)
+    errors                        = optional(bool, true)
     invocations_per_day           = optional(bool, false)
     throttle_threshold            = optional(number, 1)
+    error_threshold               = optional(number, 3)
     invocations_per_day_threshold = optional(number, 10000)
   })
   default = {}
 }
 
+variable "alarm_email" {
+  description = "E-mail address that receives the alarm notifications, through one SNS topic per region. Supplied through the GitHub environment SECRET ALARM_EMAIL (TF_VAR_alarm_email); never committed. Sensitive, so plans and logs show (sensitive value). Empty creates no subscription. AWS mails a confirmation link per region that must be clicked once."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
 variable "alarm_action_arns_primary" {
   description = "SNS topic ARNs (primary region) notified by the alarms."
   type        = list(string)

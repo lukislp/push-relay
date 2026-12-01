@@ -6,6 +6,12 @@
 mock_provider "aws" {
   alias = "primary"
 
+  mock_resource "aws_sns_topic" {
+    defaults = {
+      arn = "arn:aws:sns:eu-central-1:123456789012:push-relay-mock-alarms"
+    }
+  }
+
   mock_resource "aws_iam_role" {
     defaults = {
       arn = "arn:aws:iam::123456789012:role/mock"
@@ -25,6 +31,12 @@ mock_provider "aws" {
 
 mock_provider "aws" {
   alias = "secondary"
+
+  mock_resource "aws_sns_topic" {
+    defaults = {
+      arn = "arn:aws:sns:eu-west-1:123456789012:push-relay-mock-alarms"
+    }
+  }
 
   mock_resource "aws_iam_role" {
     defaults = {
@@ -98,6 +110,7 @@ run "alarm_quota_is_reported_so_it_can_be_budgeted_across_apps" {
     alarms = {
       functions           = ["push"]
       throttles           = true
+      errors              = false
       invocations_per_day = true
     }
   }
@@ -117,5 +130,40 @@ run "roles_and_edge_user_are_wired_to_the_baseline_boundaries" {
   assert {
     condition     = output.permissions_boundaries == { execution = "arn:aws:iam::123456789012:policy/push-relay-boundary-exec", edge = "arn:aws:iam::123456789012:policy/push-relay-boundary-edge" }
     error_message = "The live configuration must pass the boundary ARNs computed from account id and prefix; the instance and edge modules require them and tag every role and user with them."
+  }
+}
+
+run "alarms_dashboard_and_notification_are_on_by_default_in_both_regions" {
+  command = plan
+
+  variables {
+    app_id      = "otherapp"
+    alarm_email = "alerts@example.invalid"
+  }
+
+  assert {
+    condition     = output.alarm_count == 8
+    error_message = "Throttles and Errors on register and push in two regions are eight alarms."
+  }
+  assert {
+    condition     = output.dashboard_name == "push-relay-otherapp"
+    error_message = "One dashboard per app."
+  }
+  assert {
+    condition     = length(module.primary.alarm_topic_arns) == 1 && length(module.secondary.alarm_topic_arns) == 1
+    error_message = "Each region needs its own topic: an alarm can only notify a topic of its own region."
+  }
+}
+
+run "no_subscription_until_an_address_is_supplied" {
+  command = plan
+
+  variables {
+    app_id = "otherapp"
+  }
+
+  assert {
+    condition     = length(module.primary.alarm_topic_arns) == 0 && length(module.secondary.alarm_topic_arns) == 0
+    error_message = "The plan stays valid without an address and creates no topic."
   }
 }

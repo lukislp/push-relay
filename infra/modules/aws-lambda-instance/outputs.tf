@@ -25,5 +25,10 @@ output "ssm_path" {
 
 output "alarm_count" {
   description = "Number of CloudWatch alarms this instance creates, to budget the free alarm quota per account."
-  value       = length(aws_cloudwatch_metric_alarm.throttles) + length(aws_cloudwatch_metric_alarm.invocations_per_day)
+  value       = length(aws_cloudwatch_metric_alarm.throttles) + length(aws_cloudwatch_metric_alarm.errors) + length(aws_cloudwatch_metric_alarm.invocations_per_day)
+}
+
+output "alarm_topic_arns" {
+  description = "ARN of the alarm notification topic in this region; empty when no alarm e-mail address was given."
+  value       = [for t in aws_sns_topic.alarms : t.arn]
 }
