@@ -155,6 +155,41 @@ run "alarms_dashboard_and_notification_are_on_by_default_in_both_regions" {
   }
 }
 
+run "no_home_dashboard_by_default" {
+  command = plan
+
+  variables {
+    app_id = "otherapp"
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_dashboard.home) == 0
+    error_message = "The CloudWatch-Default dashboard is opt-in: only one app per account can own that name."
+  }
+}
+
+run "home_dashboard_is_a_second_copy_under_the_default_name" {
+  command = plan
+
+  variables {
+    app_id         = "otherapp"
+    home_dashboard = true
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_dashboard.home) == 1
+    error_message = "Exactly one home dashboard."
+  }
+  assert {
+    condition     = aws_cloudwatch_dashboard.home[0].dashboard_name == "CloudWatch-Default"
+    error_message = "CloudWatch shows only the dashboard with exactly this name on its Overview home page."
+  }
+  assert {
+    condition     = aws_cloudwatch_dashboard.home[0].dashboard_body == module.dashboard.dashboard_body
+    error_message = "The home dashboard must carry the app dashboard's body, not a second definition."
+  }
+}
+
 run "no_subscription_until_an_address_is_supplied" {
   command = plan
 

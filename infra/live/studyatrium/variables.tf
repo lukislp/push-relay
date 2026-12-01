@@ -94,3 +94,10 @@ variable "alarm_action_arns_secondary" {
   type        = list(string)
   default     = []
 }
+
+variable "home_dashboard" {
+  description = "Also publish the app's dashboard under the name CloudWatch-Default, which the CloudWatch console shows on its Overview home page. CloudWatch allows one dashboard of that name per account and region, so only one app instance per account may set this. Supplied through the GitHub environment variable TF_VAR_home_dashboard (the workflow turns an unset variable into false)."
+  type        = bool
+  default     = false
+  nullable    = false
+}
