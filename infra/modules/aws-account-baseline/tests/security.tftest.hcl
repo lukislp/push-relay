@@ -343,10 +343,10 @@ run "deploy_role_may_manage_only_prefixed_dashboards_and_alarm_topics" {
     condition = anytrue([
       for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
       s.Sid == "ManageOwnDashboards"
-      && s.Resource == "arn:aws:cloudwatch::123456789012:dashboard/push-relay-*"
+      && toset(s.Resource) == toset(["arn:aws:cloudwatch::123456789012:dashboard/push-relay-*", "arn:aws:cloudwatch::123456789012:dashboard/CloudWatch-Default"])
       && toset(s.Action) == toset(["cloudwatch:PutDashboard", "cloudwatch:GetDashboard", "cloudwatch:DeleteDashboards"])
     ])
-    error_message = "Dashboards must be manageable only under the name prefix, with exactly put, get and delete."
+    error_message = "Dashboards must be manageable only under the name prefix and the CloudWatch-Default home dashboard, with exactly put, get and delete."
   }
   assert {
     condition = anytrue([

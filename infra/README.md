@@ -65,6 +65,7 @@ what a deployed function can read, it cannot judge the code that is deployed.
    | `profile_path` | yes |
    | `register_reserved_concurrency`, `push_reserved_concurrency` | usually |
    | `alarms`, `alarm_action_arns_*` | optional; on by default (8 alarms); mind the free alarm quota |
+   | `home_dashboard` | optional, default `false`; `true` also publishes the dashboard as `CloudWatch-Default` (CloudWatch Overview home page); only one app per account may set it |
    | `alarm_email` | sensitive; GitHub environment secret `ALARM_EMAIL`; empty means no subscription |
    | `account_id`, `primary_region`, `secondary_region`, `name_prefix` | no, same account |
 

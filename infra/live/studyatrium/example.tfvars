@@ -28,3 +28,7 @@ push_reserved_concurrency     = 5
 # (the pipeline reads the GitHub environment secret ALARM_EMAIL). Empty means no subscription.
 # alarm_action_arns_primary   = ["arn:aws:sns:eu-central-1:000000000000:push-relay-alarms"]
 # alarm_action_arns_secondary = ["arn:aws:sns:eu-west-1:000000000000:push-relay-alarms"]
+
+# Also publish the dashboard as CloudWatch-Default, which the CloudWatch Overview home page shows. Only one
+# app per account may set this. The pipeline reads the GitHub environment variable TF_VAR_home_dashboard.
+# home_dashboard = true

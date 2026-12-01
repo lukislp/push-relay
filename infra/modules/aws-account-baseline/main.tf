@@ -228,10 +228,15 @@ resource "aws_iam_role_policy" "deploy" {
       {
         # Dashboards support resource-level permissions; the ARN has no region part. aws_cloudwatch_dashboard
         # reads with GetDashboard, so ListDashboards (no resource-level support) is not needed.
-        Sid      = "ManageOwnDashboards"
-        Effect   = "Allow"
-        Action   = ["cloudwatch:PutDashboard", "cloudwatch:GetDashboard", "cloudwatch:DeleteDashboards"]
-        Resource = "arn:aws:cloudwatch::${var.account_id}:dashboard/${var.name_prefix}-*"
+        Sid    = "ManageOwnDashboards"
+        Effect = "Allow"
+        Action = ["cloudwatch:PutDashboard", "cloudwatch:GetDashboard", "cloudwatch:DeleteDashboards"]
+        # CloudWatch-Default is the one extra name: the console shows a dashboard of that exact name on its
+        # Overview home page (live variable home_dashboard).
+        Resource = [
+          "arn:aws:cloudwatch::${var.account_id}:dashboard/${var.name_prefix}-*",
+          "arn:aws:cloudwatch::${var.account_id}:dashboard/CloudWatch-Default",
+        ]
       },
       {
         # Alarm notification topics and their e-mail subscription, named by the prefix. Topics and

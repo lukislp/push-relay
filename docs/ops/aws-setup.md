@@ -340,6 +340,16 @@ gh variable set TF_VAR_push_reserved_concurrency     --env production --body "5"
 The pipeline authenticates through OIDC only; AWS credentials are never stored. Until these
 variables exist, the workflow stops at its first step.
 
+One **optional environment variable** also publishes the dashboard under the name `CloudWatch-Default`, which
+the CloudWatch console shows on its Overview home page. CloudWatch allows only one dashboard of that name per
+account and region, so only one app per account may set it. Unset means false. The deploy role's policy gained
+the `CloudWatch-Default` dashboard name for this, so re-apply the baseline once first (section 3, "Adding
+permissions later"):
+
+```sh
+gh variable set TF_VAR_home_dashboard --env production --body true
+```
+
 Two **optional environment secrets** switch on the alarm notification. They are secrets, not
 variables, because the repository and its Actions logs are public:
 
@@ -366,6 +376,9 @@ Each app gets one CloudWatch dashboard `push-relay-APP` in the primary region. I
 `register` function on the left and `push` on the right, with one series per region (the dashboard reads
 the secondary region's metrics through the per-metric `region` option). Period 5 minutes. It uses built-in
 Lambda metrics only: no log group, no custom metric.
+
+With `TF_VAR_home_dashboard=true` the same dashboard body is also published as `CloudWatch-Default`, the
+dashboard the CloudWatch Overview home page shows.
 
 Alarms (per function and region, 5-minute period, `treat_missing_data = notBreaching`):
 
