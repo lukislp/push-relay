@@ -12,6 +12,7 @@ import {
   pushRequest,
   rawConfig,
   testConfig,
+  testFingerprint,
   testHasher,
   HOST,
   APP,
@@ -65,6 +66,7 @@ function outgoingRig(config = testConfig()) {
   const handle = createHandler(config, {
     limiters: fakeLimiters(),
     keyHasher: testHasher,
+    credentialFingerprint: testFingerprint,
     upstream,
     clientAddress: () => "203.0.113.7",
   });
@@ -150,6 +152,7 @@ describe("privacy: nothing is logged", () => {
     const failing = createHandler(testConfig(), {
       limiters: fakeLimiters(),
       keyHasher: testHasher,
+      credentialFingerprint: testFingerprint,
       upstream: { send: () => Promise.reject(new Error("boom 203.0.113.7")) },
       clientAddress: () => "203.0.113.7",
     });

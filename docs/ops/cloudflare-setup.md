@@ -106,15 +106,63 @@ inside the Worker counts per app and per verified server and answers with the re
 
 ## 4. Secrets without shell history
 
-The worker needs `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` only if
-you use temporary credentials) and `RATE_LIMIT_KEY_SECRET`. Never put a value on a command line or in a pipe from `echo`: both
-land in shell history or process lists.
+The worker needs the signing credential, as `AWS_CREDENTIALS` (see below) or, during the transition, as
+the legacy pair `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` only with the pair,
+if you use temporary credentials), and `RATE_LIMIT_KEY_SECRET`. Never put a value on a command line or in
+a pipe from `echo`: both land in shell history or process lists.
 
 ```
-pnpm exec wrangler secret put AWS_ACCESS_KEY_ID -c wrangler.<app>.json
-pnpm exec wrangler secret put AWS_SECRET_ACCESS_KEY -c wrangler.<app>.json
+pnpm exec wrangler secret put AWS_CREDENTIALS -c wrangler.<app>.json
 pnpm exec wrangler secret put RATE_LIMIT_KEY_SECRET -c wrangler.<app>.json
 ```
+
+**`AWS_CREDENTIALS`** holds the access key id and the secret access key of the edge user in one value
+(ADR 0002 section 4.1), so that a rotation swaps both with one call and the Worker never has a new id
+with the old secret. The value is one JSON object:
+
+```json
+{"access_key_id": "AKIA...", "secret_access_key": "..."}
+```
+
+- Exactly these two members, no others, none repeated. The id must look like an access key id
+  (16 to 128 characters of `A-Z` and `0-9`) and the secret must be at least 16 characters.
+- **It wins over the legacy pair** whenever it is set. **The pair is read only while it is not set**, which
+  keeps the switch safe.
+- **A malformed value fails closed.** The first request of the isolate throws a `ConfigError` that says
+  `secret AWS_CREDENTIALS is malformed` and why in general terms (never the value), and no request is served
+  or forwarded. The Worker does not fall back to the legacy pair behind a broken combined secret: that
+  would sign with a key the rotation is about to delete, unnoticed. `AWS_SESSION_TOKEN` must not be set
+  together with it.
+- Wrangler prompts for the value and does not echo it: paste the one-line JSON from your password manager.
+  To avoid typing it at all, hand a freshly created key straight over, the way `aws-setup.md` section 7 does:
+  `jq -c '{access_key_id: .AccessKey.AccessKeyId, secret_access_key: .AccessKey.SecretAccessKey}' "$f" | pnpm exec wrangler secret put AWS_CREDENTIALS -c wrangler.<app>.json`.
+
+**Switching an existing deployment to the combined secret** (you deploy by hand; there is no deploy job).
+The order matters, because the code that reads `AWS_CREDENTIALS` and the code that does not must both keep
+working at every step:
+
+1. **Set the secret first**, with the key the Worker uses today or a new one:
+   `pnpm exec wrangler secret put AWS_CREDENTIALS -c wrangler.<app>.json`. The code deployed now ignores it
+   and keeps signing with the pair, so nothing changes yet.
+2. **Deploy the new code**: `pnpm exec wrangler deploy -c wrangler.<app>.json`. It reads `AWS_CREDENTIALS`
+   and ignores the pair.
+3. **Check** `https://push.example.test/healthz`: both regions `ok`, and a `credential` member that equals the
+   fingerprint of the id you put into `AWS_CREDENTIALS`. Make the fingerprint from the access key id
+   (the id is public, not a secret): `printf %s "AKIA..." | openssl dgst -sha256 -binary | basenc --base64url | cut -c1-8`.
+   Without a `credential` member the new code is not live yet. Push once from the test server.
+4. **Only then delete the old secrets**, which the code no longer reads:
+   `pnpm exec wrangler secret delete AWS_ACCESS_KEY_ID -c wrangler.<app>.json`, then the same for
+   `AWS_SECRET_ACCESS_KEY` and, if you ever set it, `AWS_SESSION_TOKEN`. Deleting them before step 2 makes the
+   old code fail closed. Check the names with `wrangler secret list`.
+5. If step 1 used a **new** key, delete the old access key in AWS afterwards (section 6, step 4).
+
+If something goes wrong after step 2, the legacy pair is still set until step 4, so putting the previous code
+back with `wrangler deploy` from the previous commit works again. (Whether `wrangler rollback` also restores
+secret values is not verified, ADR 0002 section 4.5; do not rely on it.)
+
+The fingerprint is the first 8 characters of `base64url(SHA-256(access key id))`. It identifies which of the
+user's access keys the Worker signs with and is not secret: it is public in `/healthz`, and it cannot be turned
+back into the id, still less into the secret.
 
 **`RATE_LIMIT_KEY_SECRET`** is the key of the hash behind every key the Worker gives the Rate
 Limiting binding. Cloudflare documents that the key "can be any string" and advises against raw IP
@@ -163,13 +211,15 @@ section 5); the deny list stops a server from reaching the relay at all.
 
 ## 6. Rotating the AWS credential
 
-ADR 0001 section 4 plans an automated rotation every 90 days. By hand, with no downtime (an IAM user
+ADR 0001 section 4 and ADR 0002 plan an automated rotation every 90 days. This is the fallback by hand, with no downtime (an IAM user
 can hold two access keys):
 
 1. In AWS, create a second access key for this app's worker user.
-2. `wrangler secret put AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` with the new pair (section 4).
-   The change is live with the next deployment version, within seconds.
-3. Check `https://push.example.test/healthz` (both regions `ok`) and push once from the test server.
+2. `wrangler secret put AWS_CREDENTIALS` with the new id and secret in one value (section 4). One call
+   changes both. The change is live with the next deployment version, within seconds. (A Worker that still
+   uses the legacy pair needs the switch of section 4 first.)
+3. Check `https://push.example.test/healthz` (both regions `ok`, and `credential` is the fingerprint of the
+   new key id) and push once from the test server.
 4. Delete the old key in AWS. An old key that stays valid is the only risk of this procedure.
 
 If a key leaked: delete it first, then create and set the new one; pushes fail with `unavailable`
@@ -224,7 +274,9 @@ relay is best effort, but a silent stop is worse than a noisy one.
 
 - Uptime: monitor `https://push.example.test/healthz` from the status page; it answers 200 with
   `ok` or `degraded` while the primary region is up and 503 when it is down. `degraded` names the
-  region that is down.
+  region that is down. The body is `{"status": ..., "credential": "<8 characters>", "regions": {...}}`:
+  `credential` is the public fingerprint of the access key the Worker signs with (section 4). It carries no
+  secret and is how the key rotation (ADR 0002) sees which key is in use.
 - Daily count: create a Cloudflare notification for Workers usage if the account offers one for the
   Free plan (Notifications, Add). If it does not, query the GraphQL Analytics API once an hour with a
   token that has only "Account Analytics: Read" and alert at 70,000 requests.

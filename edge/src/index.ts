@@ -21,6 +21,7 @@ function handlerFor(env: Env): Handler {
   const handler = createHandler(runtime.config, {
     limiters: runtime.limiters,
     keyHasher: runtime.keyHasher,
+    credentialFingerprint: runtime.credentialFingerprint,
     upstream: createUpstream({
       credentials: runtime.credentials,
       fetchImpl: (request) => fetch(request),
