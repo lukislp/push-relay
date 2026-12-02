@@ -48,6 +48,33 @@ linters:
             - $gostd
             - github.com/lukislp/push-relay/internal/core
             - github.com/lukislp/push-relay/internal/ports
+        # The rotation tool (ADR 0002) has the same three layers. internal/rotation is the
+        # pure planner: the standard library and the core's kid rules, no I/O.
+        rotation-stdlib-and-core:
+          list-mode: strict
+          files:
+            - "**/internal/rotation/**"
+          allow:
+            - $gostd
+            - github.com/lukislp/push-relay/internal/core
+        # internal/rotationports: the standard library and the planner's types.
+        rotationports-stdlib-and-rotation:
+          list-mode: strict
+          files:
+            - "**/internal/rotationports/**"
+          allow:
+            - $gostd
+            - github.com/lukislp/push-relay/internal/rotation
+        # internal/rotator: the rotation tool's application layer. Never an adapter.
+        rotator-stdlib-rotation-ports:
+          list-mode: strict
+          files:
+            - "**/internal/rotator/**"
+          allow:
+            - $gostd
+            - github.com/lukislp/push-relay/internal/core
+            - github.com/lukislp/push-relay/internal/rotation
+            - github.com/lukislp/push-relay/internal/rotationports
   exclusions:
     rules:
       # Tests may use a plain http.Get against a local test server.

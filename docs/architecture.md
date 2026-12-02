@@ -43,19 +43,42 @@ Dependencies point inwards only:
 An app-specific need becomes a profile field any app could use, or a new adapter behind an
 existing port. It never becomes a branch in the core or in the application layer.
 
+### The rotation tool
+
+The key rotation tool of [ADR 0002](adr/0002-automated-key-rotation.md) has the same shape, in
+packages of its own ([`rotation-tool.md`](rotation-tool.md) has the details):
+
+```
+cmd/rotate                wiring only: flags and environment, builds adapters, runs the rotator
+internal/rotation         the pure planner: observed state and the time in, a plan out; no I/O, no clock
+internal/rotationports    interfaces of the rotator (key metadata and writes, access keys, endpoints, edge)
+internal/rotator          the application layer: observes, plans, reports, carries the plan out
+internal/adapters/...     awsrotate, cfworker, edgeprobe, ghactions (and system for the clock)
+```
+
+Reading and writing are separate ports, so a dry run is wired with the readers and with a writer
+that refuses every call. The shared SigV4 signer lives in `internal/adapters/internal/sigv4`, where
+only adapters can import it.
+
 ## The two guards
 
 Both run in the required check `lint` or `test`, so a violation cannot merge.
 
 ### 1. Import rules (`golangci-lint` with `depguard`, and a Go test)
 
-[`.golangci.yml`](../.golangci.yml) has three strict depguard rules:
+[`.golangci.yml`](../.golangci.yml) has six strict depguard rules:
 
 | Package | May import |
 | --- | --- |
 | `internal/core` | the standard library only (`$gostd`) |
 | `internal/ports` | the standard library and `internal/core` |
 | `internal/relay` | the standard library, `internal/core` and `internal/ports` |
+| `internal/rotation` | the standard library and `internal/core` |
+| `internal/rotationports` | the standard library and `internal/rotation` |
+| `internal/rotator` | the standard library, `internal/core`, `internal/rotation` and `internal/rotationports` |
+
+A further test checks that the planner's production files import no I/O, randomness or logging
+package and never read the clock.
 
 "Strict" means an allow list: anything not listed fails, so an adapter, a cloud SDK or a provider
 SDK is rejected without having to name it. The rules cover test files too, so a fake in a test
@@ -65,7 +88,8 @@ of every file, so `go test ./...` fails on a violation even where the linter is 
 
 ### 2. No app ids or provider names in the core and the application layer
 
-The same test package scans every Go file in `internal/core` and `internal/relay` (tests included)
+The same test package scans every Go file in `internal/core`, `internal/relay` and the three
+rotation layers `internal/rotation`, `internal/rotationports` and `internal/rotator` (tests included)
 for the whole words `studyatrium`, `mowdeck`, `apns`, `fcm`, `aws`, `lambda` and `cloudflare`,
 ignoring case, and fails on a hit. The scanner has its own test with positive and negative samples,
 and the test fails if a directory has no Go files, so the guard cannot pass by checking nothing.
