@@ -1,8 +1,13 @@
 # Privacy claims
 
-Every sentence of the privacy text is backed by code and an automated test (ADR 0001, section 11).
-This table is the register: a claim, the code that makes it true, and the test that fails when it
-stops being true. A claim without a test is removed from the privacy text.
+Every sentence of the privacy text about the relay's **code** is backed by code and an automated
+test (ADR 0001, section 11): the tables for the Go binary (claims 1 to 19) and for the edge Worker
+(claims E1 to E4) list the claim, the code that makes it true and the test that fails when it stops
+being true. Sentences about the **deployed configuration** (AWS, Cloudflare) are listed separately,
+each with the evidence it has: an infrastructure test, a check the owner runs, or a review only. And
+a third group cannot be proven by anything in this repository, because only the provider can
+guarantee it; those are marked as such. A claim with no evidence of any kind is removed from the
+privacy text.
 
 The claims are limited to what the publisher configures and what this code does. They do not
 promise what the runtime, the network, the edge or the push provider keep on their side; the
@@ -42,6 +47,69 @@ Tests are in the package of the adapter, `internal/adapters/<name>`, unless a pa
 | 18 | A function asks its key source for the key types of its own route group only: a register function never asks for a provider key, a push function never for the challenge or device reference key. | `cmd/relay/wire.go` (`assemble`) | `cmd/relay` `TestEachRouteGroupAsksOnlyForTheKeyTypesItMayRead`, `TestEachRouteGroupBuildsExactlyTheAdaptersItNeeds` |
 | 19 | Whatever a gateway answers, the server is told "not delivered" only when nothing was sent or the provider refused the push; a refusal is never turned into "may be delivered" or the reverse. | `ports.GatewayRefusals`, `relay.GatewayMayReturn` | `cmd/relay` `TestEveryResultOfTheGatewayPassesTheApplicationLayersFilter`, `TestEveryAnswerOfTheProviderReachesTheServerAsTheMappedResult`, `apns` `TestEveryAnswerOfTheProviderMapsToAResultThePortAllows`, `internal/relay` `TestAGatewayRefusalIsPassedOnAsNotDelivered` |
 
+## Claims the edge Worker makes true
+
+Tests are in [`edge/test`](../edge/test) (`pnpm test` in `edge/`).
+
+| # | Claim | Code | Test |
+| --- | --- | --- | --- |
+| E1 | The Worker never hands a raw client IP or a raw server id to the rate limiting service. Every key is `HMAC-SHA-256(secret, domain NUL parts)` truncated to 128 bits, with a secret only the Worker holds. | `edge/src/core/limits.ts` (through the `KeyHasher` port), `edge/src/adapters/keyed-hash.ts` | `abuse.test.ts` "hands the limiter a keyed hash of the client address, never the address" and "counts a verified envelope against a keyed hash of app_id plus server_id, never the raw id"; `keyed-hash.test.ts` "rate limit keys" (stable, domain separated, per secret, 22 base64url characters, none of the input) |
+| E2 | Without the hash secret the Worker serves nothing: a missing or short `RATE_LIMIT_KEY_SECRET` is a deployment error, and a failing hash refuses the request instead of falling back to a raw key. | `edge/src/adapters/env.ts` (`loadRuntime`), `edge/src/core/handler.ts` (`withinLimit`) | `keyed-hash.test.ts` "the worker without its rate limit secret"; `abuse.test.ts` "fails closed when the key hash cannot be made" |
+| E3 | The Worker's code stores nothing and writes no log; nothing identifying goes upstream. | `edge/src` (no storage API, no `console`; allow-listed headers) | `architecture.test.ts` "nothing is stored or printed"; `privacy.test.ts` "privacy: what reaches the relay" and "privacy: nothing is logged" |
+| E4 | The committed wrangler template switches Workers Logs and Logpush off explicitly, names no tail consumer, no `workers.dev` address and no storage binding. | `edge/wrangler.json`, `edge/check/log-settings.mjs` | `keyed-hash.test.ts` "the wrangler template switches every log off, explicitly" (includes the cases that must fail); `privacy.test.ts` "the wrangler configuration keeps nothing" |
+
+## Claims about the deployed configuration
+
+The deployed Cloudflare configuration (`edge/wrangler.<app>.json`) and the AWS account are not
+proven by the code tests above. Evidence kinds: **test** (an automated test of the configuration in
+this repository), **check** (a command the owner runs against the deployed copy), **review** (read
+from the configuration, no automated test yet).
+
+| # | Claim | Evidence |
+| --- | --- | --- |
+| I1 | The relay functions' IAM roles deny `logs:CreateLogGroup`, `logs:CreateLogStream` and `logs:PutLogEvents` and allow no `logs:*` or wildcard action, so Lambda cannot ship any log line. | test: `infra/modules/aws-lambda-instance/tests/security.tftest.hcl`, run `execution_roles_deny_log_writes`; the account boundary denies the same (`infra/modules/aws-account-baseline/main.tf`) |
+| I2 | The OpenTofu code creates no CloudWatch log group for the functions. | review: no `aws_cloudwatch_log_group` resource in `infra/`. Not covered by a test. |
+| I3 | X-Ray only passes headers through: no `tracing_config` is set, so Lambda stays in PassThrough mode and sends no traces. | review: `infra/modules/aws-lambda-instance/main.tf` (the `trivy:ignore` note on tracing); AWS documents PassThrough as "does not send traces automatically". Not covered by a test. |
+| I4 | The account creates no CloudTrail trail, so no data events (function invocations) are recorded. Management events, such as the key reads from SSM, remain in the 90-day Event history without user data. | review: `infra/modules/aws-account-baseline/main.tf` has no trail. Whether the owner created one outside this code is checked in the AWS console. Not covered by a test. |
+| I5 | Workers Logs, Logpush and tail consumers are off in the **deployed** Worker. | check: `pnpm run check:logs wrangler.<app>.json` in `edge/` (section 7 of [cloudflare-setup.md](ops/cloudflare-setup.md)) plus the dashboard look in the same section; the template itself is covered by E4 |
+
+## What only the provider can guarantee
+
+These sentences are true as far as the providers document them. Nothing in this repository can
+prove them, and the privacy text must not state them as the publisher's own guarantee.
+
+| # | Statement | Source of truth |
+| --- | --- | --- |
+| P1 | Cloudflare holds the Rate Limiting binding's counters per location, keyed by the keyed hash (E1), for a time it does not state. A rotation of the hash secret resets them. | Cloudflare documentation of the binding states that counts are local to each location and gives no retention. |
+| P2 | The WAF rate limiting rule of the runbook (section 3) creates Security Events for the requests it blocks: client IP, path, user agent and country, kept up to 31 days on every plan, Free included. **Owner decision 2026-12-02: the rule is kept, and the privacy text names it openly.** | Cloudflare documentation of Security Events. The rule itself exists only in the dashboard, so no test sees it. |
+| P3 | Cloudflare keeps edge analytics (request counts, status codes) that cannot be switched off. | Cloudflare. |
+| P4 | Apple keeps what its terms say about the device token and the push. AWS keeps function metrics (counts only) and the 90-day management event history. | Apple, AWS. |
+
+## What each party sees
+
+Corrected after the privacy audit of 2026-12-02. Use this list, not an older one, wherever the
+metadata is described.
+
+| Datum | Relay (AWS) | Cloudflare | Apple (APNs) |
+| --- | --- | --- | --- |
+| Time, urgency, push type (alert or Live Activity), padded size, TTL, collapse id | yes | yes (in transit) | urgency, type, size, TTL, collapse id; the time of delivery |
+| Key id `kid` of the content key | yes | yes | yes (in the payload) |
+| Server id | yes | yes | no |
+| Server IP address | no (the relay ignores the address the platform passes) | yes | no |
+| Alert device token | yes (it is inside the encrypted ticket, which the relay opens) | **no** (inside the encrypted ticket) | yes |
+| Live Activity push token | yes | **yes, unencrypted** (it crosses Cloudflare in clear) | yes |
+| Alert title and body | no (ciphertext) | no (ciphertext) | no (ciphertext) |
+| Live Activity state | yes, unencrypted | yes, unencrypted | yes |
+
+Notes:
+
+- The `kid` is random but stays the same for the lifetime of the content key, so it is a stable
+  pseudonym per device and per server that every hop sees.
+- The push type is visible to every hop, because the envelope states it and the relay routes by it.
+- On registration Cloudflare also sees the device's IP address; the relay and Cloudflare see the
+  App Attest proof.
+- AWS is `eu-central-1` and `eu-west-1`; Cloudflare's network and Apple's APNs are global.
+
 ## Claims of the earlier core, for reference
 
 The core's own privacy tests (`internal/core/privacy_test.go`: a token never prints in any format,
@@ -50,9 +118,12 @@ them.
 
 ## Claims still open
 
-Nothing in this register has run against the real push provider, a real device attestation or the real cloud
-service: the tests use local fakes of each (claims 10 to 19 hold for the code, not yet for what those services
-keep on their side, which the privacy text names as recipients).
+The Go tests have run against local fakes of the push provider, the device attestation and the cloud
+service, not against the real ones (claims 10 to 19 hold for the code). The deployed stack has been
+tried end to end with a real device, but that is a manual check, not a test in this register.
 
-- What the push provider, the platform and the edge keep on their side of a request.
+- What the push provider, the platform and the edge keep on their side of a request (section "What
+  only the provider can guarantee").
 - What the cloud key service records of a read (its own audit trail is not under this code's control).
+- The deployed Cloudflare settings: only the owner's check (I5) and the dashboard see them.
+- I2 to I4 are reviews of the infrastructure code without an automated test.

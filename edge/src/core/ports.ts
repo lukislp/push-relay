@@ -5,6 +5,15 @@ export interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
+/**
+ * Turns a value that identifies someone (an address, a server id) into an opaque limiter key.
+ * The adapter holds the secret; the same input always gives the same key while the secret stays.
+ * `domain` separates the key spaces, so an address can never collide with a server id.
+ */
+export interface KeyHasher {
+  hash(domain: "ip" | "server", parts: readonly string[]): Promise<string>;
+}
+
 export interface Limiters {
   /** Unauthenticated traffic, keyed by client address. */
   ip: RateLimiter;
@@ -39,6 +48,8 @@ export interface Upstream {
 
 export interface Deps {
   limiters: Limiters;
+  /** Makes every limiter key. No limiter ever sees a raw address or server id. */
+  keyHasher: KeyHasher;
   upstream: Upstream;
   /** The address of the caller, used only as a limiter key. Null when the platform gave none. */
   clientAddress(request: Request): string | null;

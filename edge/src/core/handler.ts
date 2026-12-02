@@ -61,12 +61,13 @@ function relayResponse(result: Extract<UpstreamResult, { kind: "response" }>): R
   return new Response(body, { status: result.status, headers });
 }
 
-async function withinLimit(limiter: RateLimiter, key: string): Promise<boolean | "unavailable"> {
+async function withinLimit(limiter: RateLimiter, makeKey: () => Promise<string>): Promise<boolean | "unavailable"> {
   try {
-    const { success } = await limiter.limit({ key });
+    const { success } = await limiter.limit({ key: await makeKey() });
     return success;
   } catch {
-    // The limiter is a safety control: when it cannot answer, the request is not let through.
+    // The limiter (or the key hash it needs) is a safety control: when it cannot answer, the request
+    // is not let through.
     return "unavailable";
   }
 }
@@ -165,7 +166,9 @@ export function createHandler(config: AppConfig, deps: Deps): (request: Request)
       return { refusal: rejected(routing.reason) };
     }
     const { type, urgency } = routing.facts;
-    const verdict = await withinLimit(deps.limiters.server[urgency], serverLimitKey(config.appId, serverId));
+    const verdict = await withinLimit(deps.limiters.server[urgency], () =>
+      serverLimitKey(deps.keyHasher, config.appId, serverId),
+    );
     if (verdict === "unavailable") {
       return { refusal: unavailable(false) };
     }
@@ -195,7 +198,9 @@ export function createHandler(config: AppConfig, deps: Deps): (request: Request)
       return toResponse(rejected("too_large"));
     }
 
-    const ipVerdict = await withinLimit(deps.limiters.ip, ipLimitKey(deps.clientAddress(request)));
+    const ipVerdict = await withinLimit(deps.limiters.ip, () =>
+      ipLimitKey(deps.keyHasher, deps.clientAddress(request)),
+    );
     if (ipVerdict === "unavailable") {
       return toResponse(unavailable(false));
     }

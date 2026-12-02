@@ -6,7 +6,17 @@ import { createHandler } from "../src/core/handler.js";
 import worker from "../src/index.js";
 import type { Env } from "../src/adapters/env.js";
 import wrangler from "../wrangler.json";
-import { fakeLimiters, generateTestKey, pushRequest, rawConfig, testConfig, HOST, APP } from "./helpers.js";
+import {
+  fakeLimiters,
+  generateTestKey,
+  pushRequest,
+  rawConfig,
+  testConfig,
+  testHasher,
+  HOST,
+  APP,
+  TEST_HASH_SECRET,
+} from "./helpers.js";
 import { parseConfig } from "../src/core/config.js";
 
 /** Every header that may legitimately exist on the request to the relay. Nothing else may. */
@@ -52,7 +62,12 @@ function outgoingRig(config = testConfig()) {
     },
     now: () => new Date("2026-11-29T10:00:00Z"),
   });
-  const handle = createHandler(config, { limiters: fakeLimiters(), upstream, clientAddress: () => "203.0.113.7" });
+  const handle = createHandler(config, {
+    limiters: fakeLimiters(),
+    keyHasher: testHasher,
+    upstream,
+    clientAddress: () => "203.0.113.7",
+  });
   return { handle, seen };
 }
 
@@ -134,6 +149,7 @@ describe("privacy: nothing is logged", () => {
     const other = await generateTestKey();
     const failing = createHandler(testConfig(), {
       limiters: fakeLimiters(),
+      keyHasher: testHasher,
       upstream: { send: () => Promise.reject(new Error("boom 203.0.113.7")) },
       clientAddress: () => "203.0.113.7",
     });
@@ -230,6 +246,7 @@ function envWithSecrets(): Env {
     ...(env as unknown as Env),
     AWS_ACCESS_KEY_ID: "AKIDEXAMPLE0000000",
     AWS_SECRET_ACCESS_KEY: "test-only-secret-not-a-real-key",
+    RATE_LIMIT_KEY_SECRET: TEST_HASH_SECRET,
   };
 }
 
