@@ -54,11 +54,27 @@ type TokenState struct {
 	Expires time.Time
 }
 
+// SecretState says which credential secrets the edge holds (names only).
+type SecretState struct {
+	// Checked is false when the run did not look.
+	Checked bool
+	// Combined: the one combined credential secret exists. When it does, the edge
+	// signs with it and ignores the legacy pair.
+	Combined bool
+	// Legacy: at least one secret of the old separate pair still exists.
+	Legacy bool
+	// DeployedIsLatest: the edge serves one version at 100 %, and it is the latest
+	// version, the one Combined and Legacy describe. After a rollback the deployed
+	// version can be an older one that still signs with the legacy pair.
+	DeployedIsLatest bool
+}
+
 // EdgeObservation is everything the edge state machine decides on.
 type EdgeObservation struct {
-	Keys   []EdgeKey
-	Health EdgeHealth
-	Token  TokenState
+	Keys    []EdgeKey
+	Health  EdgeHealth
+	Token   TokenState
+	Secrets SecretState
 }
 
 // EdgeDecision is the action of one run (section 4.2).
@@ -102,8 +118,11 @@ type EdgePlan struct {
 	InUse EdgeKey
 	// Other is the second key: the old one in phase B, the abandoned one for
 	// EdgeDeleteAbandoned.
-	Other    EdgeKey
-	Findings []Finding
+	Other EdgeKey
+	// CleanupLegacy: the combined secret is in use and the legacy pair still exists;
+	// delete the pair. Set only when nothing else is in flux.
+	CleanupLegacy bool
+	Findings      []Finding
 }
 
 // PlanEdge runs the state machine of section 4.2 on one observation. It is pure.
@@ -116,7 +135,29 @@ func PlanEdge(obs EdgeObservation, now time.Time, p Policy, force bool) EdgePlan
 		// stale key, by contrast, still gets its phase A, and the run fails anyway.
 		plan.Decision = EdgeHold
 	}
+	plan.CleanupLegacy, plan.Findings = legacyCleanup(plan, obs, plan.Findings)
 	return plan
+}
+
+// legacyCleanup decides whether the legacy secret pair may be deleted. Every one of
+// these must hold: the run changes nothing else; the edge is ok and signs with the key
+// in use (both part of EdgeNothing); the deployed version is a single version at 100 %
+// and is the latest one; and that latest version holds the combined secret. Deleting a
+// secret deploys the latest version, so the latest one must be what already serves.
+func legacyCleanup(plan EdgePlan, obs EdgeObservation, fs []Finding) (bool, []Finding) {
+	s := obs.Secrets
+	if plan.Decision != EdgeNothing || !s.Checked || !s.Legacy {
+		return false, fs
+	}
+	switch {
+	case !s.Combined:
+		return false, append(fs, info("edge: the legacy secret pair is the edge's credential; it stays"))
+	case !s.DeployedIsLatest:
+		return false, append(fs, info("edge: the legacy secret pair stays: the deployed version is not the latest one (after a rollback?)"))
+	case obs.Health.Credential != plan.InUse.Fingerprint || !obs.Health.OK():
+		return false, append(fs, info("edge: the legacy secret pair stays: the edge does not report the key in use"))
+	}
+	return true, append(fs, info("edge: the deployed latest version uses the combined credential; the legacy secret pair is deleted"))
 }
 
 func hold(format string, a ...any) EdgePlan {
@@ -196,8 +237,14 @@ func edgeState(obs EdgeObservation, now time.Time, p Policy, force bool) EdgePla
 			if !older.Active {
 				return hold("edge: the key in use, %s, is inactive", older.Fingerprint)
 			}
+			if age := now.Sub(newer.Created); age < p.AbandonFloor {
+				// It may belong to a run that is proving it right now; deleting it
+				// would pull the key from under that run's swap.
+				return hold("edge: key %s was created %s ago and is not in use; another run may be swapping it in, so nothing is changed",
+					newer.Fingerprint, days(age))
+			}
 			return EdgePlan{Decision: EdgeDeleteAbandoned, InUse: older, Other: newer, Findings: []Finding{
-				info("edge: key %s was created but never swapped in; it is deleted", newer.Fingerprint),
+				info("edge: key %s was created %s ago and never swapped in; it is deleted if it was never used", newer.Fingerprint, days(now.Sub(newer.Created))),
 			}}
 		}
 		return hold("edge: the edge signs with %s, which matches neither key", h.Credential)
@@ -309,11 +356,14 @@ func PhaseARollback(putFailed bool, verdict SwapVerdict) SwapRollback {
 	return RollbackRedeploy
 }
 
-// AfterRedeploy decides whether the new key may be deleted after the edge was rolled
-// back: only when the edge is healthy and signs with the old key again. Otherwise the
-// edge may still sign with the new key, which then stays, and a person looks.
-func AfterRedeploy(h EdgeHealth, oldFP string) bool {
-	return h.OK() && h.Credential == oldFP
+// AbandonCheck is the second fact required before an unused newer key is deleted: the
+// credential store says it was never used. A key that signed anything may be in use
+// somewhere the run cannot see.
+func AbandonCheck(fp string, used bool) Finding {
+	if used {
+		return alert("edge: key %s is not reported by the edge but was used; nothing is changed", fp)
+	}
+	return info("edge: key %s was never used", fp)
 }
 
 // RetireCheck is phase B, step 1: the old key must not have been used later than the

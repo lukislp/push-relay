@@ -31,6 +31,7 @@ func deps(w *world, rec *recorder, dry bool) (Deps, *Refusing) {
 		AccessKeys: w, AccessKeyWriter: w,
 		Endpoints: endpoints{w}, Prober: w,
 		EdgeConfig: w, EdgeWriter: w, Edge: w,
+		Lock: lock{w},
 	}
 	ref := &Refusing{}
 	if dry {
@@ -44,6 +45,8 @@ type runOpts struct {
 	force rotation.Force
 	dry   bool
 	lead  time.Duration
+	lock  rotationports.RunLock
+	ctx   context.Context
 }
 
 func run(t *testing.T, w *world, o runOpts) (bool, *recorder, *Refusing) {
@@ -60,11 +63,17 @@ func run(t *testing.T, w *world, o runOpts) (bool, *recorder, *Refusing) {
 	}
 	rec := &recorder{}
 	d, ref := deps(w, rec, o.dry)
-	r, err := New(d, Options{Scope: o.scope, Force: o.force, DryRun: o.dry, Policy: p, Regions: w.regions}, fastTiming())
+	if o.lock != nil {
+		d.Lock = o.lock
+	}
+	if o.ctx == nil {
+		o.ctx = context.Background()
+	}
+	r, err := New(d, Options{Scope: o.scope, Force: o.force, DryRun: o.dry, Policy: p, Regions: w.regions, Holder: "test"}, fastTiming())
 	if err != nil {
 		t.Fatal(err)
 	}
-	failed := r.Run(context.Background())
+	failed := r.Run(o.ctx)
 	assertNoSecrets(t, w, rec)
 	return failed, rec, ref
 }
@@ -119,7 +128,13 @@ func TestDryRunChangesNothing(t *testing.T) {
 	if failed {
 		t.Fatalf("dry run failed:\n%s", rec.text())
 	}
-	if w.writes != 0 || len(w.calls) != before || len(ref.Calls()) != 0 {
+	var mutating []string
+	for _, c := range w.calls[before:] {
+		if c != "CurrentVersion" && c != "Endpoints" {
+			mutating = append(mutating, c)
+		}
+	}
+	if w.writes != 0 || len(mutating) != 0 || len(ref.Calls()) != 0 {
 		t.Fatalf("a dry run wrote: writes=%d calls=%v refused=%v", w.writes, w.calls[before:], ref.Calls())
 	}
 	for _, want := range []string{"plan: stage ticket kid", "plan: stage challenge kid", "plan: stage device-ref kid", "partly written", "phase A", "dry run: nothing was changed"} {
@@ -528,6 +543,7 @@ func TestNewValidates(t *testing.T) {
 		"no attempts":      func(_ *Deps, _ *Options, t *Timing) { t.Attempts = 0 },
 		"no key metadata":  func(d *Deps, _ *Options, _ *Timing) { d.KeyMetadata = nil },
 		"no access writer": func(d *Deps, _ *Options, _ *Timing) { d.AccessKeyWriter = nil },
+		"no lock":          func(d *Deps, _ *Options, _ *Timing) { d.Lock = nil },
 	} {
 		d, o, ti := good, opts, fastTiming()
 		mutate(&d, &o, &ti)

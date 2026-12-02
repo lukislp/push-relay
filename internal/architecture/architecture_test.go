@@ -6,6 +6,7 @@
 package architecture
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -169,8 +170,59 @@ func TestRotationPlannerIsPure(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(src), "time.Now(") || strings.Contains(string(src), "time.Since(") {
-			t.Errorf("%s reads the clock: the time is an input of the planner", file)
+		for _, v := range clockUses(t, string(src)) {
+			t.Errorf("%s: %s: the time is an input of the planner", file, v)
+		}
+	}
+}
+
+// clockFuncs are the functions of package time that read or wait on the wall clock.
+var clockFuncs = map[string]bool{
+	"Now": true, "Since": true, "Until": true, "Sleep": true, "After": true,
+	"AfterFunc": true, "Tick": true, "NewTimer": true, "NewTicker": true,
+}
+
+// clockUses parses src and reports every use of a clock function of package time, and
+// every import of time under another name (an alias or a dot import would hide such a
+// use from a plain reading).
+func clockUses(t *testing.T, src string) []string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "src.go", src, 0)
+	if err != nil {
+		t.Fatalf("parsing: %v", err)
+	}
+	var out []string
+	for _, spec := range f.Imports {
+		if p, _ := strconv.Unquote(spec.Path.Value); p == "time" && spec.Name != nil {
+			out = append(out, "imports time as "+spec.Name.Name)
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		if id, ok := sel.X.(*ast.Ident); ok && id.Name == "time" && clockFuncs[sel.Sel.Name] {
+			out = append(out, "uses time."+sel.Sel.Name)
+		}
+		return true
+	})
+	return out
+}
+
+// TestClockUsesFindsViolations shows the purity check has teeth.
+func TestClockUsesFindsViolations(t *testing.T) {
+	for src, want := range map[string]int{
+		"package p\nimport \"time\"\nvar f = time.Now":                               1,
+		"package p\nimport \"time\"\nfunc g() { _ = time.Since(time.Time{}) }":       1,
+		"package p\nimport \"time\"\nvar f = time.Until":                             1,
+		"package p\nimport clock \"time\"\nvar f = clock.Now":                        1,
+		"package p\nimport . \"time\"\nvar f = Now":                                  1,
+		"package p\nimport \"time\"\nfunc g(now time.Time) time.Time { return now }": 0,
+		"package p\nimport \"time\"\nconst d = time.Hour":                            0,
+	} {
+		if got := len(clockUses(t, src)); got != want {
+			t.Errorf("clockUses(%q) found %d, want %d", src, got, want)
 		}
 	}
 }

@@ -120,16 +120,16 @@ func TestPlanKeyType(t *testing.T) {
 			wantActions: []string{"stage device-ref kid " + newKid + ", active from 2027-03-04 04:00 UTC, in eu-central-1, eu-west-1"},
 		},
 		{
-			name:  "a manual run with a 1-hour lead stages at the next full hour after now plus 1 hour",
+			name:  "a manual run with the 2-hour minimum lead stages at the next full hour after now plus 2 hours",
 			set:   both(Challenge, young),
 			force: true,
 			policy: func() *Policy {
 				q := DefaultPolicy()
-				q.Lead = time.Hour
+				q.Lead = MinLead
 				return &q
 			}(),
 			wantCurrent: young,
-			wantActions: []string{"stage challenge kid 2027030105-1, active from 2027-03-01 05:00 UTC, in eu-central-1, eu-west-1"},
+			wantActions: []string{"stage challenge kid 2027030106-1, active from 2027-03-01 06:00 UTC, in eu-central-1, eu-west-1"},
 		},
 		{
 			name:        "a partly written kid far from its activation is deleted and a fresh one staged under the next serial",
@@ -160,6 +160,29 @@ func TestPlanKeyType(t *testing.T) {
 		{
 			name:      "a partly written kid of the next full hour (43 minutes away) is not repaired",
 			set:       both(Ticket, young).with(regions[0], "2027030104-1"), // 04:00 is 43 minutes away
+			wantAlert: true,
+		},
+		{
+			name:        "a retire whose delete failed in one region is finished, not alerted",
+			set:         both(Challenge, kidAt(now.Add(-2*day), "1")).with(regions[1], kidAt(now.Add(-30*day), "1")),
+			wantCurrent: kidAt(now.Add(-2*day), "1"),
+			wantActions: []string{"delete challenge kid " + kidAt(now.Add(-30*day), "1") + " (retired) in eu-west-1"},
+		},
+		{
+			name:        "a retire left behind on exactly its retire time is finished",
+			set:         both(Challenge, kidAt(now.Add(-day), "1")).with(regions[0], kidAt(now.Add(-30*day), "1")),
+			wantCurrent: kidAt(now.Add(-day), "1"),
+			wantActions: []string{"delete challenge kid " + kidAt(now.Add(-30*day), "1") + " (retired) in eu-central-1"},
+		},
+		{
+			name:      "an old kid in one region whose successor is not yet past the retire time: alert",
+			set:       both(Ticket, kidAt(now.Add(-10*day), "1")).with(regions[0], kidAt(now.Add(-200*day), "1")),
+			wantAlert: true,
+			wantText:  "exists only in eu-central-1",
+		},
+		{
+			name:      "an active kid in one region above the current one is no retire: alert",
+			set:       both(Challenge, kidAt(now.Add(-30*day), "1")).with(regions[0], kidAt(now.Add(-2*day), "1")),
 			wantAlert: true,
 		},
 		{
@@ -528,6 +551,15 @@ func TestPolicyAndInputs(t *testing.T) {
 	bad.Lead = 59 * time.Minute
 	if bad.Validate() == nil {
 		t.Error("a lead under one hour is accepted")
+	}
+	bad.Lead = time.Hour
+	if bad.Validate() == nil {
+		t.Error("a 1-hour lead, which leaves no repair window, is accepted")
+	}
+	bad = DefaultPolicy()
+	bad.Lead, bad.RepairWindow = 3*time.Hour, 3*time.Hour
+	if bad.Validate() == nil {
+		t.Error("a lead no longer than the repair window is accepted")
 	}
 	bad = DefaultPolicy()
 	bad.Retire = map[KeyType]time.Duration{Ticket: day}

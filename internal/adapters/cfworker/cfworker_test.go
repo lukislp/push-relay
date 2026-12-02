@@ -169,6 +169,42 @@ func TestTokenAndLegacy(t *testing.T) {
 	}
 }
 
+func TestSecrets(t *testing.T) {
+	const older = "99999999-2222-3333-4444-555555555555"
+	answer := `{"success":true,"result":[{"name":"AWS_CREDENTIALS","type":"secret_text"},{"name":"AWS_SECRET_ACCESS_KEY","type":"secret_text"},{"name":"OTHER","type":"secret_text"}]}`
+	deployed := version
+	w, _ := setup(t, func(s seen) (int, string) {
+		switch {
+		case s.method == http.MethodGet && s.path == scriptPath+"/secrets":
+			return 200, answer
+		case s.method == http.MethodGet && s.path == scriptPath+"/deployments":
+			return 200, `{"success":true,"result":{"deployments":[{"versions":[{"version_id":"` + deployed + `","percentage":100}]}]}}`
+		case s.method == http.MethodGet && s.path == scriptPath+"/versions":
+			// Newest first, but the highest number decides.
+			return 200, `{"success":true,"result":{"items":[{"id":"` + older + `","number":7},{"id":"` + version + `","number":8}]}}`
+		}
+		return 404, `{"success":false}`
+	})
+	ctx := context.Background()
+	st, err := w.Secrets(ctx)
+	if err != nil || !st.Checked || !st.Combined || !st.Legacy || !st.DeployedIsLatest {
+		t.Fatalf("consistent: %+v %v", st, err)
+	}
+	deployed = older // rolled back: an older version serves
+	if st, err = w.Secrets(ctx); err != nil || st.DeployedIsLatest {
+		t.Fatalf("rolled back: %+v %v", st, err)
+	}
+	deployed = `11111111-2222-3333-4444-555555555555","percentage":50},{"version_id":"` + older // a split deployment
+	if st, err = w.Secrets(ctx); err != nil || st.DeployedIsLatest {
+		t.Fatalf("split: %+v %v", st, err)
+	}
+	deployed = version
+	answer = `{"success":true,"result":[{"name":"AWS_ACCESS_KEY_ID","type":"secret_text"}]}`
+	if st, err = w.Secrets(ctx); err != nil || st.Combined || !st.Legacy {
+		t.Fatalf("legacy only: %+v %v", st, err)
+	}
+}
+
 func TestConfig(t *testing.T) {
 	for name, cfg := range map[string]Config{
 		"bad account": {AccountID: "x", Script: script, Token: token},

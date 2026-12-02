@@ -228,6 +228,69 @@ func (w *Worker) Token(ctx context.Context) (rotation.TokenState, error) {
 	return state, nil
 }
 
+// Secrets lists the Worker's secret names (the API returns names and types, never
+// values) and reports whether the combined credential and the legacy pair exist.
+func (w *Worker) Secrets(ctx context.Context) (rotation.SecretState, error) {
+	_, env, err := w.do(ctx, "list secrets", http.MethodGet, w.scriptPath()+"/secrets", nil)
+	if err != nil {
+		return rotation.SecretState{}, err
+	}
+	var res []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(env.Result, &res); err != nil {
+		return rotation.SecretState{}, &Error{Op: "list secrets", Detail: "the result is not the expected JSON"}
+	}
+	state := rotation.SecretState{Checked: true}
+	for _, s := range res {
+		switch s.Name {
+		case SecretName:
+			state.Combined = true
+		case LegacySecretNames[0], LegacySecretNames[1]:
+			state.Legacy = true
+		}
+	}
+	// The secret list describes the latest version. Whether that version is the one
+	// the edge serves is a second, separate fact: compare the deployment with the
+	// latest version. A deployment that is not one version at 100 % never counts as
+	// the latest.
+	deployed, derr := w.CurrentVersion(ctx)
+	latest, err := w.LatestVersion(ctx)
+	if err != nil {
+		return rotation.SecretState{}, err
+	}
+	state.DeployedIsLatest = derr == nil && deployed == latest
+	return state, nil
+}
+
+// LatestVersion returns the id of the Worker's newest version (the highest version
+// number), from the versions list (read-only, within Workers Scripts Edit).
+func (w *Worker) LatestVersion(ctx context.Context) (string, error) {
+	_, env, err := w.do(ctx, "list versions", http.MethodGet, w.scriptPath()+"/versions", nil)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Items []struct {
+			ID     string `json:"id"`
+			Number int64  `json:"number"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(env.Result, &res); err != nil || len(res.Items) == 0 {
+		return "", &Error{Op: "list versions", Detail: "no version in the answer"}
+	}
+	best := res.Items[0]
+	for _, it := range res.Items[1:] {
+		if it.Number > best.Number {
+			best = it
+		}
+	}
+	if !versionPattern.MatchString(best.ID) {
+		return "", &Error{Op: "list versions", Detail: "the version id is not valid"}
+	}
+	return best.ID, nil
+}
+
 // CurrentVersion returns the one version the Worker serves at 100 %. A split
 // (gradual) deployment is an error: the rollback could not restore it.
 func (w *Worker) CurrentVersion(ctx context.Context) (string, error) {

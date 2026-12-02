@@ -90,6 +90,8 @@ func (p TypePlan) Blocked() bool { return HasAlert(p.Findings) }
 //   - it never writes to an existing kid, and never completes a partly written one;
 //   - a partly written kid is deleted and replaced only while its activation is more
 //     than the repair window away; otherwise the type changes nothing and alerts;
+//   - the exception is the leftover of a retire whose delete failed halfway (below the
+//     current kid, its successor active for the retire time): its copies are deleted;
 //   - a new kid sorts above every kid present, so it is the one that signs from its
 //     activation hour on;
 //   - at most one kid is staged at a time.
@@ -137,9 +139,15 @@ func PlanKeyType(set KeySet, now time.Time, p Policy, force bool) TypePlan {
 	}
 	sort.Strings(partial)
 
-	// Partial kids first: repair or stop.
+	// Partial kids first: finish a retire, repair, or stop.
 	var repairs []RelayAction
 	for _, kid := range partial {
+		if unfinishedRetire(kid, activeFrom[kid], complete, now, p.Retire[set.Type]) {
+			// A retire whose delete failed in some region: the copies left are past their
+			// use, below the current kid; finish deleting them.
+			repairs = append(repairs, RelayAction{Kind: DeleteKid, Type: set.Type, Kid: kid, Regions: where[kid], Reason: Retired})
+			continue
+		}
 		if activeFrom[kid].Sub(now) > p.RepairWindow {
 			repairs = append(repairs, RelayAction{Kind: DeleteKid, Type: set.Type, Kid: kid, Regions: where[kid], Reason: Partial})
 			continue
@@ -224,6 +232,28 @@ func PlanKeyType(set KeySet, now time.Time, p Policy, force bool) TypePlan {
 		plan.Actions = append(plan.Actions, RelayAction{Kind: DeleteKid, Type: set.Type, Kid: kid, Regions: append([]string(nil), set.Regions...), Reason: Retired})
 	}
 	return plan
+}
+
+// unfinishedRetire reports whether a kid that exists in only some regions is what a
+// retire left behind when its delete failed halfway: it is active, it sorts below the
+// kid that signs among the complete ones, and its successor (the next active complete
+// kid above it) has been active for the retire time. Such a kid is deleted, never
+// alerted on, so one failed delete does not block its key type for good.
+func unfinishedRetire(kid string, at time.Time, complete map[string]time.Time, now time.Time, retire time.Duration) bool {
+	if at.After(now) || len(complete) == 0 {
+		return false
+	}
+	current, _ := core.SelectKID(complete, now)
+	if complete[current].After(now) || kid >= current {
+		return false
+	}
+	succ := ""
+	for k, a := range complete {
+		if k > kid && !a.After(now) && (succ == "" || k < succ) {
+			succ = k
+		}
+	}
+	return succ != "" && !now.Before(complete[succ].Add(retire))
 }
 
 // newKid names the kid to stage: the first full UTC hour at least lead ahead, with a
