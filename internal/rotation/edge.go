@@ -1,0 +1,326 @@
+package rotation
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"sort"
+	"time"
+)
+
+// FingerprintLen is the length of a credential fingerprint.
+const FingerprintLen = 8
+
+// Fingerprint is the public name of an edge access key (ADR 0002, section 4.1): the
+// first 8 characters of b64(SHA-256(access key id)), b64 being base64url without
+// padding as everywhere in the contract. The edge's /healthz shows the fingerprint of
+// the key it signs with, so a run can see which key is in use without a secret.
+func Fingerprint(accessKeyID string) string {
+	sum := sha256.Sum256([]byte(accessKeyID))
+	return base64.RawURLEncoding.EncodeToString(sum[:])[:FingerprintLen]
+}
+
+// EdgeKey is the metadata of one access key of the edge credential's user. ID is an
+// identifier, not a secret, but it is masked in the run's log and never printed: every
+// text shows the fingerprint instead.
+type EdgeKey struct {
+	ID          string
+	Fingerprint string
+	Active      bool
+	Created     time.Time
+}
+
+// EdgeHealth is what the edge's /healthz said.
+type EdgeHealth struct {
+	// Reachable is false when no answer with a readable body came back.
+	Reachable bool
+	// Status is "ok", "degraded" or "down".
+	Status string
+	// Credential is the fingerprint of the key the edge signs with; empty when the
+	// edge does not report one.
+	Credential string
+}
+
+// OK reports whether the edge is healthy.
+func (h EdgeHealth) OK() bool { return h.Reachable && h.Status == "ok" }
+
+// TokenState is what the edge API token's own check said.
+type TokenState struct {
+	// Checked is false when the run did not look (no edge scope).
+	Checked bool
+	// Active is the token's status.
+	Active bool
+	// Expires is its end date; zero when it has none.
+	Expires time.Time
+}
+
+// EdgeObservation is everything the edge state machine decides on.
+type EdgeObservation struct {
+	Keys   []EdgeKey
+	Health EdgeHealth
+	Token  TokenState
+}
+
+// EdgeDecision is the action of one run (section 4.2).
+type EdgeDecision int
+
+// The decisions.
+const (
+	// EdgeNothing: nothing to do (current, or soaking).
+	EdgeNothing EdgeDecision = iota + 1
+	// EdgePhaseA: create, prove and swap in a new key.
+	EdgePhaseA
+	// EdgePhaseB: retire the old key after the soak.
+	EdgePhaseB
+	// EdgeDeleteAbandoned: a phase A died before the swap; delete the unused newer
+	// key, then decide again.
+	EdgeDeleteAbandoned
+	// EdgeHold: change nothing and alert.
+	EdgeHold
+)
+
+func (d EdgeDecision) String() string {
+	switch d {
+	case EdgeNothing:
+		return "nothing to do"
+	case EdgePhaseA:
+		return "phase A: create, prove and swap in a new key"
+	case EdgePhaseB:
+		return "phase B: retire the old key"
+	case EdgeDeleteAbandoned:
+		return "delete the newer key left by an interrupted phase A, then decide again"
+	case EdgeHold:
+		return "change nothing (alert)"
+	}
+	return "unknown"
+}
+
+// EdgePlan is the decision with the keys it concerns.
+type EdgePlan struct {
+	Decision EdgeDecision
+	// InUse is the key the edge signs with (phase A: the key that is replaced).
+	InUse EdgeKey
+	// Other is the second key: the old one in phase B, the abandoned one for
+	// EdgeDeleteAbandoned.
+	Other    EdgeKey
+	Findings []Finding
+}
+
+// PlanEdge runs the state machine of section 4.2 on one observation. It is pure.
+func PlanEdge(obs EdgeObservation, now time.Time, p Policy, force bool) EdgePlan {
+	plan := edgeState(obs, now, p, force)
+	token := tokenFindings(obs.Token, now, p)
+	plan.Findings = append(plan.Findings, token...)
+	if HasAlert(token) {
+		// Without a working token no swap can be made or undone: change nothing. A
+		// stale key, by contrast, still gets its phase A, and the run fails anyway.
+		plan.Decision = EdgeHold
+	}
+	return plan
+}
+
+func hold(format string, a ...any) EdgePlan {
+	return EdgePlan{Decision: EdgeHold, Findings: []Finding{alert(format, a...)}}
+}
+
+func edgeState(obs EdgeObservation, now time.Time, p Policy, force bool) EdgePlan {
+	h := obs.Health
+	switch {
+	case !h.Reachable:
+		return hold("edge: /healthz did not answer")
+	case h.Status != "ok":
+		return hold("edge: /healthz status is %q, not ok", h.Status)
+	case h.Credential == "":
+		return hold("edge: /healthz reports no credential fingerprint (the edge does not carry the combined credential secret yet)")
+	}
+	keys := append([]EdgeKey(nil), obs.Keys...)
+	sort.Slice(keys, func(i, j int) bool { return keys[i].Created.Before(keys[j].Created) })
+	for _, k := range keys {
+		if k.Fingerprint == "" || k.Fingerprint != Fingerprint(k.ID) {
+			return hold("edge: a key's fingerprint does not match its id")
+		}
+	}
+
+	switch len(keys) {
+	case 0:
+		return hold("edge: the edge user has no access key")
+	case 1:
+		k := keys[0]
+		switch {
+		case k.Fingerprint != h.Credential:
+			return hold("edge: the edge signs with %s, which is not the user's key %s", h.Credential, k.Fingerprint)
+		case !k.Active:
+			return hold("edge: the key in use, %s, is inactive", k.Fingerprint)
+		}
+		plan := EdgePlan{InUse: k}
+		age := now.Sub(k.Created)
+		if f, stale := staleness(k, age, p); stale {
+			plan.Findings = append(plan.Findings, f)
+		}
+		if force || age >= p.Cadence {
+			plan.Decision = EdgePhaseA
+			plan.Findings = append(plan.Findings, info("edge: key %s is %s old; it is replaced", k.Fingerprint, days(age)))
+			return plan
+		}
+		plan.Decision = EdgeNothing
+		plan.Findings = append(plan.Findings, info("edge: key %s in use, %s old, due at %s", k.Fingerprint, days(age), stamp(k.Created.Add(p.Cadence))))
+		return plan
+	case 2:
+		older, newer := keys[0], keys[1]
+		if !older.Created.Before(newer.Created) {
+			return hold("edge: the two keys have the same creation time")
+		}
+		oldInUse := older.Fingerprint == h.Credential
+		newInUse := newer.Fingerprint == h.Credential
+		switch {
+		case oldInUse && newInUse:
+			return hold("edge: both keys have the fingerprint %s", h.Credential)
+		case newInUse:
+			if !newer.Active {
+				return hold("edge: the key in use, %s, is inactive", newer.Fingerprint)
+			}
+			plan := EdgePlan{InUse: newer, Other: older}
+			age := now.Sub(newer.Created)
+			if f, stale := staleness(newer, age, p); stale {
+				plan.Findings = append(plan.Findings, f)
+			}
+			if age >= p.Soak {
+				plan.Decision = EdgePhaseB
+				plan.Findings = append(plan.Findings, info("edge: key %s in use for %s; the old key %s is retired", newer.Fingerprint, days(age), older.Fingerprint))
+				return plan
+			}
+			plan.Decision = EdgeNothing
+			plan.Findings = append(plan.Findings, info("edge: key %s soaking until %s; the old key %s stays active", newer.Fingerprint, stamp(newer.Created.Add(p.Soak)), older.Fingerprint))
+			return plan
+		case oldInUse:
+			if !older.Active {
+				return hold("edge: the key in use, %s, is inactive", older.Fingerprint)
+			}
+			return EdgePlan{Decision: EdgeDeleteAbandoned, InUse: older, Other: newer, Findings: []Finding{
+				info("edge: key %s was created but never swapped in; it is deleted", newer.Fingerprint),
+			}}
+		}
+		return hold("edge: the edge signs with %s, which matches neither key", h.Credential)
+	}
+	return hold("edge: the edge user has %d access keys", len(keys))
+}
+
+func staleness(k EdgeKey, age time.Duration, p Policy) (Finding, bool) {
+	if age > p.Cadence+p.StaleGrace {
+		return alert("edge: the key in use, %s, is %s old: more than the cadence plus %s; check the schedule", k.Fingerprint, days(age), days(p.StaleGrace)), true
+	}
+	return Finding{}, false
+}
+
+func tokenFindings(t TokenState, now time.Time, p Policy) []Finding {
+	switch {
+	case !t.Checked:
+		return nil
+	case !t.Active:
+		return []Finding{alert("edge: the API token is not active")}
+	case !t.Expires.IsZero() && !t.Expires.After(now.Add(p.TokenWarning)):
+		return []Finding{warn("edge: the API token expires at %s; create a new one", stamp(t.Expires))}
+	}
+	return nil
+}
+
+func days(d time.Duration) string {
+	if d < 2*day {
+		return fmt.Sprintf("%.1f hours", d.Hours())
+	}
+	return fmt.Sprintf("%d days", int(d/day))
+}
+
+// SwapVerdict judges what the edge's /healthz says after the credential was swapped.
+type SwapVerdict int
+
+// The verdicts.
+const (
+	// SwapConfirmed: the edge is healthy and signs with the new key.
+	SwapConfirmed SwapVerdict = iota + 1
+	// SwapNotApplied: the edge is healthy and still signs with the old key.
+	SwapNotApplied
+	// SwapUnconfirmed: anything else.
+	SwapUnconfirmed
+)
+
+// JudgeSwap compares the edge's health with the two fingerprints.
+func JudgeSwap(h EdgeHealth, oldFP, newFP string) SwapVerdict {
+	switch {
+	case h.OK() && h.Credential == newFP:
+		return SwapConfirmed
+	case h.OK() && h.Credential == oldFP:
+		return SwapNotApplied
+	}
+	return SwapUnconfirmed
+}
+
+// ProbeResult is the expected typed result of the probe envelope: its ticket cannot
+// be opened, which proves the push endpoint accepted the edge's signature.
+const ProbeResult = "ticket_invalid"
+
+// EdgeProof is what the proof through the edge observed (phase A, step 4).
+type EdgeProof struct {
+	Health EdgeHealth
+	// ChallengeOK is true when the edge issued a well-formed challenge.
+	ChallengeOK bool
+	// ProbeResult is the typed result of the probe envelope; empty when none came.
+	ProbeResult string
+}
+
+// JudgeProof reports whether the proof through the edge passed for the key with the
+// fingerprint want, and why not.
+func JudgeProof(p EdgeProof, want string) (bool, string) {
+	switch {
+	case !p.Health.OK():
+		return false, "the edge is not healthy"
+	case p.Health.Credential != want:
+		return false, "the edge does not sign with the expected key"
+	case !p.ChallengeOK:
+		return false, "the edge issued no challenge"
+	case p.ProbeResult != ProbeResult:
+		return false, "the probe envelope did not get " + ProbeResult
+	}
+	return true, ""
+}
+
+// SwapRollback is what phase A does when the proof through the edge fails
+// (section 4.5).
+type SwapRollback int
+
+// The rollbacks.
+const (
+	// RollbackDeleteNew: the edge never left the old key; delete the new one.
+	RollbackDeleteNew SwapRollback = iota + 1
+	// RollbackRedeploy: deploy the edge's previous version, confirm the old key, and
+	// only then delete the new one.
+	RollbackRedeploy
+)
+
+// PhaseARollback decides the rollback of phase A after the swap. putFailed is true
+// when the call that stores the new credential failed; verdict is the last health
+// judgement. Only when the store call failed and the edge still signs with the old
+// key is the new key known to be unused; every other case first deploys the previous
+// version.
+func PhaseARollback(putFailed bool, verdict SwapVerdict) SwapRollback {
+	if putFailed && verdict == SwapNotApplied {
+		return RollbackDeleteNew
+	}
+	return RollbackRedeploy
+}
+
+// AfterRedeploy decides whether the new key may be deleted after the edge was rolled
+// back: only when the edge is healthy and signs with the old key again. Otherwise the
+// edge may still sign with the new key, which then stays, and a person looks.
+func AfterRedeploy(h EdgeHealth, oldFP string) bool {
+	return h.OK() && h.Credential == oldFP
+}
+
+// RetireCheck is phase B, step 1: the old key must not have been used later than the
+// new key's creation plus the slack. used is false when the old key was never used.
+func RetireCheck(lastUsed time.Time, used bool, newCreated time.Time, p Policy) Finding {
+	if used && lastUsed.After(newCreated.Add(p.LastUseSlack)) {
+		return alert("edge: the old key was used at %s, after the new key took over; some edge location may still sign with it", stamp(lastUsed))
+	}
+	return info("edge: the old key was not used after the swap")
+}

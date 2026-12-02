@@ -115,8 +115,88 @@ func relayMayImport(imp string) bool {
 	return isStdlib(imp) || imp == modulePath+"/internal/core" || imp == modulePath+"/internal/ports"
 }
 
+// The rotation tool's layers (ADR 0002): the pure planner, its ports and its
+// application layer, each with an allow list like the relay's.
+var rotationLayers = map[string][]string{
+	"../rotation":      {modulePath + "/internal/core"},
+	"../rotationports": {modulePath + "/internal/rotation"},
+	"../rotator":       {modulePath + "/internal/core", modulePath + "/internal/rotation", modulePath + "/internal/rotationports"},
+}
+
+// layerMayImport reports whether a file of a rotation layer may import imp.
+func layerMayImport(allowed []string, imp string) bool {
+	if isStdlib(imp) {
+		return true
+	}
+	for _, a := range allowed {
+		if imp == a {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRotationLayersImportOnlyWhatTheyMay(t *testing.T) {
+	for dir, allowed := range rotationLayers {
+		for _, file := range goFiles(t, dir) {
+			for _, imp := range importsOf(t, file) {
+				if !layerMayImport(allowed, imp) {
+					t.Errorf("%s imports %q: %s may import only the standard library and %v", file, imp, dir, allowed)
+				}
+			}
+		}
+	}
+}
+
+// TestRotationPlannerIsPure: the planner's production files import no I/O, no
+// randomness and no clock reader of the standard library, and never call time.Now. The
+// state comes in, the plan goes out (ADR 0002, section 5).
+func TestRotationPlannerIsPure(t *testing.T) {
+	impure := map[string]bool{
+		"os": true, "io": true, "io/fs": true, "net": true, "net/http": true, "crypto/rand": true,
+		"math/rand": true, "math/rand/v2": true, "log": true, "log/slog": true, "syscall": true, "os/exec": true,
+	}
+	for _, file := range goFiles(t, "../rotation") {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		for _, imp := range importsOf(t, file) {
+			if impure[imp] {
+				t.Errorf("%s imports %q: the planner does no I/O", file, imp)
+			}
+		}
+		src, err := os.ReadFile(file) //nolint:gosec // the path comes from walking internal/rotation
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(src), "time.Now(") || strings.Contains(string(src), "time.Since(") {
+			t.Errorf("%s reads the clock: the time is an input of the planner", file)
+		}
+	}
+}
+
+// TestRotationRuleRefusesAnAdapterImport shows the rotation rules have teeth.
+func TestRotationRuleRefusesAnAdapterImport(t *testing.T) {
+	for _, imp := range []string{
+		modulePath + "/internal/adapters/awsrotate",
+		modulePath + "/internal/adapters/cfworker",
+		modulePath + "/internal/rotator",
+		modulePath + "/cmd/rotate",
+		"github.com/aws/aws-sdk-go-v2",
+	} {
+		for dir, allowed := range rotationLayers {
+			if layerMayImport(allowed, imp) {
+				t.Errorf("%s may import %q", dir, imp)
+			}
+		}
+	}
+	if layerMayImport(rotationLayers["../rotation"], modulePath+"/internal/rotationports") {
+		t.Error("the planner may import its ports")
+	}
+}
+
 func TestCoreAndRelayHaveNoAppIdsOrProviderNames(t *testing.T) {
-	for _, dir := range []string{"../core", "../relay"} {
+	for _, dir := range []string{"../core", "../relay", "../rotation", "../rotationports", "../rotator"} {
 		for _, file := range goFiles(t, dir) {
 			src, err := os.ReadFile(file) //nolint:gosec // the path comes from walking internal/core or internal/relay, not from input
 			if err != nil {
