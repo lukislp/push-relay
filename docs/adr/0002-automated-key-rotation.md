@@ -352,6 +352,13 @@ work, so the edge keeps working. The owner then looks into it.
   `step-security/harden-runner` with `egress-policy: block` and an allow-list: the regional STS, SSM and
   Lambda endpoints, `iam.amazonaws.com`, `sns.eu-central-1.amazonaws.com`, `api.cloudflare.com`, the
   edge host, the four function URL hosts and the Go module proxy.
+- As built (PR 5): a `prepare` job turns the trigger into the app list (a manual run: the `app` input; a
+  scheduled run: `ROTATION_APPS`, and nothing at all while `ROTATION_SCHEDULE_ENABLED` is not `true`). The
+  `rotate` job then checks every input, variable and secret it needs **before** the OIDC login, so a run
+  that is not set up fails with nothing done. It warns in the summary when the last commit on `main` is
+  older than 45 days (section 6, stale schedule). The `if: failure()` alert step runs only for runs that
+  act, not for dry runs, and only after the AWS login succeeded. `tools/rotateworkflow` tests the file:
+  no `upload-artifact`, no shell trace, no `--debug`, no `GITHUB_ENV`, only pinned actions.
 - **Tool** `cmd/rotate` in Go, built in the job. It uses no AWS SDK: the SigV4 signer moves from
   `internal/adapters/ssmkeys/internal/sigv4` to a shared internal package. The layers follow the
   repository's architecture:
@@ -403,6 +410,9 @@ work, so the edge keeps working. The owner then looks into it.
   deploy, read keys or touch APNs keys. Neither role can change the other.
 
 ## 8. What the owner sets up (instructions; the owner does every Cloudflare and AWS step)
+
+The concrete, current form of steps 1 to 3 is `docs/ops/aws-setup.md`, section 9, which also lists the
+first observed run. This section stays as the overview.
 
 Do these only after the implementation pull requests of section 10 are merged and PRs 1 and 2 are
 deployed.
@@ -457,7 +467,7 @@ deployed.
 ## 9. The first run: a planned key-rotation exercise with the owner
 
 The first real run is a planned exercise, done together with the owner and watched live. Proposed
-script:
+script (each run is a manual `workflow_dispatch` of *Rotate keys* from `main`; `dry_run` first):
 
 1. `dry_run: true`, `scope: all`, `force: edge` and `force: ticket` in turn. Read the job summaries
    together and check the planned actions, and that the log shows no value.

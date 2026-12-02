@@ -416,33 +416,35 @@ the secret into the state). The deploy role is explicitly denied
 `iam:CreateAccessKey`, so only the owner can do this.
 
 Create the key and hand it straight to the Worker, without an intermediate
-variable, history entry or log line (the two secret names are the ones the Worker reads in
-`edge/src/adapters/env.ts`):
+variable, history entry or log line. The Worker reads one secret, `AWS_CREDENTIALS`: a JSON object with the
+id and the secret, so that a change swaps both in one call (ADR 0002, section 4.1;
+`docs/ops/cloudflare-setup.md`, section 4, describes the format):
 
 ```sh
 U=push-relay-studyatrium-edge
 ( umask 077
   f="$(mktemp)"
   aws iam create-access-key --user-name "$U" --output json > "$f"
-  jq -r .AccessKey.AccessKeyId     "$f" | wrangler secret put AWS_ACCESS_KEY_ID
-  jq -r .AccessKey.SecretAccessKey "$f" | wrangler secret put AWS_SECRET_ACCESS_KEY
+  jq -c '{access_key_id: .AccessKey.AccessKeyId, secret_access_key: .AccessKey.SecretAccessKey}' "$f" \
+    | wrangler secret put AWS_CREDENTIALS
   shred -u "$f" 2>/dev/null || rm -f "$f"
 )
 ```
 
-Rotation (an IAM user can hold two keys, so there is no gap):
+The old pair `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` is only a legacy fallback: the Worker reads it
+while `AWS_CREDENTIALS` is not set, and ignores it as soon as it is. Do not put new values there.
+
+Rotation by hand (an IAM user can hold two keys, so there is no gap). This is the fallback; the scheduled
+workflow of section 9 does it every 90 days:
 
 ```sh
 aws iam list-access-keys --user-name "$U" --query 'AccessKeyMetadata[].[AccessKeyId,CreateDate,Status]' --output text
-# 1. create the second key and update the Worker secrets (block above)
+# 1. create the second key and put it into AWS_CREDENTIALS (block above)
 # 2. check that signed calls still work (phase 0 gate, control request)
 aws iam update-access-key --user-name "$U" --access-key-id <OLD_KEY_ID> --status Inactive
 # 3. after a day with no errors:
 aws iam delete-access-key --user-name "$U" --access-key-id <OLD_KEY_ID>
 ```
-
-ADR 0001 plans to automate this every 90 days; until that exists, set a
-reminder.
 
 ## 8. Phase 0 gate
 
@@ -581,8 +583,10 @@ refuses.
 [ADR 0002](../adr/0002-automated-key-rotation.md) automates the rotation of the Worker's access key and of the
 relay keys. The rotation workflow runs under its own role, `PREFIX-APP-rotate`, one per app. The deploy role
 cannot create it (its boundary does not allow access key actions, on purpose), so the owner applies it with the
-bootstrap, as in "Adding permissions later" (section 3). Nothing rotates until the workflow and the rotation
-tool exist and the owner has dispatched a first run.
+bootstrap, as in "Adding permissions later" (section 3). The workflow is `.github/workflows/rotate-keys.yml`,
+the tool is `cmd/rotate` (`docs/rotation-tool.md`). Nothing rotates until the owner has done the steps below
+and dispatched a first run: a scheduled run is skipped while the repository variable
+`ROTATION_SCHEDULE_ENABLED` is not `true`, and a manual run is a dry run unless `dry_run` is switched off.
 
 What the role can do:
 
@@ -636,12 +640,60 @@ role is denied every change to the rotation role.
      --body "$(cd infra/bootstrap && tofu output -json rotation_role_arns | jq -r '.studyatrium')"
    ```
 
-   The Cloudflare variables and the API token of the same environment come with the workflow pull request
-   (ADR 0002, section 8). They are not needed for the role.
+4. **Create the Cloudflare API token** (My Profile, API Tokens, Create Custom Token): name
+   `push-relay-rotate-studyatrium`, permission Account, *Workers Scripts*, *Edit*, account resources: Include,
+   the one account of the Worker, no client IP filtering, end date 12 months from today (ADR 0002, section
+   4.4). Copy it once; it is shown only at creation. The token can edit every Worker of that account (ADR
+   0002, section 4.4); the environment of step 2 is what limits its use.
 
-4. **Alerts by e-mail** reach you only when the alarm topic exists, that is, when `ALARM_EMAIL` is set and both
+5. **Set the rest of the environment.** The secret prompts for the value, so it never enters the shell history:
+
+   ```sh
+   gh variable set CLOUDFLARE_ACCOUNT_ID --env rotation-studyatrium --body "<Cloudflare account id>"
+   gh variable set EDGE_WORKER_NAME      --env rotation-studyatrium --body "push-relay-edge-studyatrium"
+   gh variable set EDGE_HOST             --env rotation-studyatrium --body "push.studyatrium.app"
+   gh secret set CLOUDFLARE_API_TOKEN    --env rotation-studyatrium
+
+   gh variable set ROTATION_APPS             --body '["studyatrium"]'
+   gh variable set ROTATION_SCHEDULE_ENABLED --body false
+   ```
+
+   | Name | Where | Meaning |
+   | --- | --- | --- |
+   | `AWS_ROTATION_ROLE_ARN` | environment variable | the role of step 3 |
+   | `CLOUDFLARE_ACCOUNT_ID` | environment variable | the account of the edge Worker |
+   | `EDGE_WORKER_NAME` | environment variable | the Worker, `push-relay-edge-APP` |
+   | `EDGE_HOST` | environment variable | the edge's public host, lower case, no scheme |
+   | `CLOUDFLARE_API_TOKEN` | environment secret | the token of step 4; only the rotate step reads it |
+   | `ROTATION_APPS` | repository variable | JSON list of app ids that scheduled runs rotate |
+   | `ROTATION_SCHEDULE_ENABLED` | repository variable | `true` lets the schedule act; keep `false` until the first run is done |
+
+   The workflow refuses to start, before it signs in to AWS, when a variable or the secret it needs is
+   missing. `CLOUDFLARE_ACCOUNT_ID`, `EDGE_WORKER_NAME` and the secret are only needed for the scopes `edge`
+   and `all`.
+
+6. **Alerts by e-mail** reach you only when the alarm topic exists, that is, when `ALARM_EMAIL` is set and both
    subscriptions are confirmed (section 6). Without it the role's `sns:Publish` has no target, and only
    GitHub's failure notification arrives.
+
+7. **The first observed run** is done together, with the edge deployed (ADR 0002, section 8, steps 5 and 6).
+   Dispatch *Rotate keys* from `main` in the Actions tab, or with `gh workflow run rotate-keys.yml`:
+
+   1. `scope: all`, `dry_run: true` (the default), `force: none`; then again with `force: edge`, and with
+      `force: ticket`. Read each job summary: kids, activation times and fingerprints, no value.
+   2. `dry_run: false`, `scope: edge`, `force: edge`: the swap for real. Phase B follows in a later run, a
+      day after (ADR 0002, section 9).
+   3. `dry_run: false`, `scope: relay`, `force: challenge`, `lead_hours: 2`: staging for real, with the
+      shortest lead the tool allows (2 hours). Rerun after the activation hour.
+   4. Only after all of that, `gh variable set ROTATION_SCHEDULE_ENABLED --body true`.
+
+   Never cancel a run with `dry_run: false` while it acts. A cancel during the edge swap usually ends in a
+   kill, which leaves the run lock behind. The next runs then stop with an alert until the lock is removed
+   by hand, using the command the alert names (`docs/rotation-tool.md`).
+
+   Add a calendar reminder for 100 days: GitHub turns scheduled workflows off after 60 days without
+   repository activity (ADR 0002, decision 8). Each run also warns in its job summary when the last commit on
+   `main` is older than 45 days.
 
 Two points are **not verified** and are settled by the first rotation run (ADR 0002, section 9):
 
