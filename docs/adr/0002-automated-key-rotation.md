@@ -1,7 +1,7 @@
 # ADR 0002: Automated key rotation (edge credential and relay keys)
 
-- Status: proposed
-- Date: 2026-12-01
+- Status: accepted
+- Date: 2026-12-01 (proposed); accepted 2026-12-02 with the decisions of section 12
 
 ## Context
 
@@ -61,7 +61,10 @@ Source: `origin/main` at `806ef9b909603d2a9d9e8847c3745bd06a3f8be7`.
 So **multi-kid verification needs no change**. What needs a change is **how the current kid is
 chosen** (1.3).
 
-### 1.2 The overlap rules as written
+### 1.2 The overlap rules as written (at `806ef9b`)
+
+The pull request that adds this ADR also corrects the runbook row below. The rows for ADR 0001 and the
+contract README change with implementation PR 1 (section 10).
 
 | Source | Ticket | Challenge | Device reference |
 | --- | --- | --- | --- |
@@ -185,11 +188,11 @@ Invariants the planner enforces, each with a test:
 
 ### 3.4 Cadence
 
-| Key type | Proposed cadence | Reason |
+| Key type | Cadence (decision 2) | Reason |
 | --- | --- | --- |
 | ticket | 90 days | Same rhythm as the edge credential. It limits how long a silently leaked key is useful, while the ring stays small. |
 | challenge | 90 days, same run as the ticket | Cheap. A leaked challenge key only helps against the five-minute freshness check, and App Attest still guards registration. |
-| device reference | on demand (open question 1) | The contract says "only on compromise". A scheduled rotation changes every device's reference at its next renewal. |
+| device reference | on demand only, `force: device-ref` (decision 1) | The contract says "only on compromise". A scheduled rotation changes every device's reference at its next renewal. |
 
 ### 3.5 Lambda and the two regions
 
@@ -218,7 +221,7 @@ Invariants the planner enforces, each with a test:
    that `iam:ListAccessKeys` returns. It can therefore see which key the Worker signs with, without
    reading a secret, and every state of the state machine below is observable. This also settles the
    open `/healthz` shape question of ADR 0001, section 12, for this member: it belongs to the Worker's
-   own body. Open question 6 asks whether it may be public.
+   own body. Decision 6 makes it public.
 
 ### 4.2 The state machine (one daily run; every state is re-entrant)
 
@@ -310,7 +313,7 @@ the account). If it does, add `kms:Encrypt` with `kms:ViaService` and
 | Permissions | **Account, Workers Scripts, Edit**. Nothing else: no zone, DNS, WAF or account settings permission. |
 | Account resources | Include: only the account that holds `push-relay-edge-<app>` |
 | Client IP filtering | none. GitHub-hosted runners have no stable address range small enough to list. Self-hosted runners would be needed for that, which is out of scope. |
-| TTL | an end date 12 months out (open question 5). The rotator warns 30 days before it. |
+| TTL | an end date 12 months out (decision 5). The rotator warns 30 days before it. |
 
 Limit, stated plainly: Cloudflare's token permissions stop at the account. *Workers Scripts Edit* can
 change **any** Worker in that account, its code included, not only this Worker's secret. A leaked token
@@ -375,7 +378,7 @@ work, so the edge keeps working. The owner then looks into it.
 - **Stale schedule:** GitHub turns off scheduled workflows in a public repository after 60 days without
   repository activity. Every run also fails, and so alerts, when the edge key in use is older than the
   cadence plus 14 days. That catches a schedule that came back late, but not one that never comes back
-  (open question 8).
+  (decision 8: a 100-day calendar reminder is the backstop for that case).
 
 ## 7. Security
 
@@ -419,7 +422,7 @@ deployed.
    - permission: Account, *Workers Scripts*, *Edit*;
    - account resources: Include, the one account of the Worker;
    - client IP filtering: none;
-   - TTL: end date 12 months from today (or as decided in open question 5).
+   - TTL: end date 12 months from today (decision 5).
 
    Copy the token once. It is shown only at creation.
 3. **GitHub: the environment and its values.** Run this as the repository owner:
@@ -442,7 +445,7 @@ deployed.
    gh variable set ROTATION_SCHEDULE_ENABLED --body false
    ```
 
-   Whether the environment also gets a required reviewer is open question 3.
+   The environment gets no required reviewer (decision 3).
 4. **Alarm topic:** rotation alerts reach e-mail only when `ALARM_EMAIL` is set and both SNS
    subscriptions are confirmed (`docs/ops/aws-setup.md`, section 6). Otherwise only the GitHub failure
    notification arrives.
@@ -466,7 +469,8 @@ script:
    only) that the kid exists in both regions. After the activation hour, rerun: the step 4 check of
    section 3.3 must see the new challenge kid through the edge. The run the next day retires the old
    challenge kid.
-4. **Ticket and device reference** follow on the schedule, or by `force`, once 1 to 3 have passed.
+4. **Ticket** follows on the schedule, or by `force`, once 1 to 3 have passed. The **device reference**
+   key rotates only on demand (decision 1). A run with `force: device-ref` in the exercise is optional.
 5. **Edge, phase B,** in the next day's run, dispatched by hand and with the owner present.
 6. Record the results, including the "not verified" points of sections 4.3 and 4.5, in the PR of
    section 10, step 5. Then set `ROTATION_SCHEDULE_ENABLED=true`.
@@ -490,7 +494,7 @@ the first run.
 | Alternative | Why not |
 | --- | --- |
 | **AWS Secrets Manager with managed rotation** | About 0.40 USD per secret and month, and a replica in the second region counts again: 3 key types × 2 regions plus the edge credential is over the 1 USD budget. It is also on the list of services the project does not enable (`infra/scripts/check-forbidden.sh`). It needs a rotation Lambda anyway, and it does not solve the Cloudflare side. |
-| **A rotator Lambda** (EventBridge Scheduler plus Lambda) | It would run without GitHub, and the cost would fit the free tier. But it puts the Cloudflare token and the access-key powers into the account that also holds the edge user. It needs a new function with powers that the execution boundary deliberately forbids, and its logs are denied, so a run cannot be watched. GitHub OIDC is the pattern that exists and is reviewed. To be reconsidered if the GitHub schedule proves unreliable (open question 8). |
+| **A rotator Lambda** (EventBridge Scheduler plus Lambda) | It would run without GitHub, and the cost would fit the free tier. But it puts the Cloudflare token and the access-key powers into the account that also holds the edge user. It needs a new function with powers that the execution boundary deliberately forbids, and its logs are denied, so a run cannot be watched. GitHub OIDC is the pattern that exists and is reviewed. To be reconsidered if the GitHub schedule proves unreliable (decision 8). |
 | **No static edge key: IAM Roles Anywhere** | It exchanges an X.509 client certificate for short-lived credentials, so the Worker would hold a private key and a certificate instead of an access key. That is still a long-lived secret with its own expiry and rotation. A private CA through ACM PCA costs hundreds of USD a month; a self-run CA is free but becomes one more thing to rotate. |
 | **No static edge key: OIDC federation from the Worker** | Cloudflare Workers get no platform-issued identity token that AWS STS could trust. A token the Worker signs itself needs a signing key in the Worker: a static secret again. |
 | **No static edge key: function URLs with `NONE` auth and a shared HMAC header** | ADR 0001, section 10, requires that an unsigned call is refused before the function runs (cost, abuse). With `NONE` every call would invoke the function. |
@@ -498,38 +502,27 @@ the first run.
 | **Staging through a second SSM path** (`.../next/`) instead of a time in the kid | It needs a second read, a new IAM path and a promotion step, which is one more partial-failure case. A time in the kid needs no IAM change, and activation becomes a point in time, not a write. |
 | **KMS HMAC keys or KMS-derived keys** | A customer-managed key costs about 1 USD a month, and the project has no customer-managed keys by decision. |
 
-## 12. Open questions for the owner
+## 12. Decisions (owner, 2026-12-02)
 
-Each has a recommended answer.
+The proposal listed ten open questions. The owner accepted every recommended answer on 2026-12-02:
 
-1. **Should the device reference key rotate on a schedule, or only on demand through the same
-   workflow?** The contract says "only on compromise". A scheduled rotation changes every reference at
-   the next renewal, which servers must tolerate but which buys little security.
-   *Recommended:* on demand (`force: device-ref`), with no change to the contract.
-2. **Are 90 days for the edge key, the ticket key and the challenge key the right cadence?**
-   *Recommended:* yes, all three in the same week, so there is one rhythm to watch.
-3. **Should the `rotation-<app>` environment have a required reviewer?** With one, every daily run
-   would wait for approval.
-   *Recommended:* no reviewer, deployments from `main` only. The role is narrow, the workflow file can
-   only change through a reviewed pull request, and manual runs default to a dry run.
-4. **Should the old edge key be deleted in the same run as the swap, or after the 24-hour soak with the
-   `LastUsedDate` check?** *Recommended:* after the soak. One runner cannot see every Cloudflare
-   location, and the old key is the only way back.
-5. **Should the Cloudflare token expire after 12 months, with the rotator warning 30 days ahead?**
-   *Recommended:* yes, with no IP filter.
-6. **May the public edge `/healthz` show the 8-character fingerprint of the access key id in use?**
-   *Recommended:* yes. It is a hash of an identifier, not of a secret, and without it the swap cannot be
-   observed. The other way, `LastUsedDate` alone, lags and cannot tell which key the Worker uses.
-7. **Should a failure alert go to the SNS alarm topic as well as GitHub's notification?**
-   *Recommended:* both. SNS only when `ALARM_EMAIL` is set.
-8. **Is a check on the next run enough protection against GitHub turning off the schedule after 60 days
-   without activity?** *Recommended:* yes, for now. The repository gets regular bot pull requests, and
-   the owner keeps one calendar reminder at 100 days as a backstop. If the schedule ever lapses, move the
-   trigger to a rotator Lambda (section 11).
-9. **Is a 7-day margin on top of the 90 days for retiring ticket kids (97 days in total) right?**
-   *Recommended:* yes.
-10. **Should new kids use hour granularity (`YYYYMMDDHH-n`) so that the first run can be watched in one
-    session?** *Recommended:* yes. The existing day form keeps working.
+1. **Device reference key: on demand only.** It rotates only through `force: device-ref`, for example
+   after a suspected compromise, and never on the schedule. The contract's "only on compromise" stays
+   unchanged.
+2. **Cadence: 90 days** for the edge key, the ticket key and the challenge key, all in the same week.
+3. **No required reviewer** on the `rotation-<app>` environment. Deployments come from `main` only, and
+   manual runs default to a dry run.
+4. **The old edge key is deleted after the 24-hour soak** (phase B, with the `LastUsedDate` check), not in
+   the run that swaps the secret.
+5. **The Cloudflare token expires after 12 months**, and the rotator warns 30 days ahead. No IP filter.
+6. **The public edge `/healthz` shows the 8-character fingerprint** of the access key id in use.
+7. **Alerts go to both** the SNS alarm topic (when `ALARM_EMAIL` is set) and GitHub's failure
+   notification.
+8. **Stale schedule:** the check on the next run (key older than the cadence plus 14 days) stays, and the
+   owner keeps one calendar reminder at 100 days as the backstop. If the schedule ever lapses, the
+   trigger moves to a rotator Lambda (section 11).
+9. **Ticket kids retire 97 days** after their successor activates (90 days plus a 7-day margin).
+10. **New kids use hour granularity** (`YYYYMMDDHH-n`). The existing day form keeps working.
 
 ## Consequences
 
