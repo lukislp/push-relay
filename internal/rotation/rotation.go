@@ -84,7 +84,8 @@ type Policy struct {
 	// interrupted phase A only when it is at least this old. A younger one may belong to
 	// a run that is still proving it, and is never deleted.
 	AbandonFloor time.Duration
-	// LockStale: a run lock older than this is taken to belong to a run that died.
+	// LockStale: a run lock older than this belongs to a run that was killed; it is
+	// reported with the command to remove it by hand, never taken over.
 	LockStale time.Duration
 }
 
@@ -199,8 +200,9 @@ const (
 	LockFree LockVerdict = iota + 1
 	// LockHeld: another run holds it; change nothing.
 	LockHeld
-	// LockStale: a lock older than Policy.LockStale is left by a run that died; remove
-	// it, then take it.
+	// LockStale: a lock older than Policy.LockStale is left by a run that was killed.
+	// It is not taken over (removing and taking are two calls, so two runs could both
+	// win): the run changes nothing and a person removes it.
 	LockStale
 )
 

@@ -42,7 +42,7 @@ func overlap(t *testing.T, lockFor func(w *world) rotationports.RunLock) (*world
 
 func TestOverlappingRunsTheLockStopsTheSecond(t *testing.T) {
 	w, bRec := overlap(t, func(w *world) rotationports.RunLock { return lock{w} })
-	if !strings.Contains(bRec.text(), "another run has held the run lock") {
+	if !strings.Contains(bRec.text(), "the run lock is held by") {
 		t.Errorf("B was not stopped by the lock:\n%s", bRec.text())
 	}
 	if w.lockHeld {
@@ -71,23 +71,106 @@ func TestAbandonedKeyThatWasUsedIsKept(t *testing.T) {
 
 func TestHeldLockChangesNothing(t *testing.T) {
 	w, _ := agedEdge()
-	w.lockHeld, w.lockSince = true, start.Add(-10*time.Minute)
+	w.lockHeld, w.lockSince, w.lockHolder = true, start.Add(-10*time.Minute), "run 7/1 #abcd"
 	failed, rec, _ := run(t, w, runOpts{})
-	if !failed || w.writes != 0 || !w.lockHeld || !strings.Contains(rec.text(), "held the run lock") {
+	if !failed || w.writes != 0 || !w.lockHeld || !strings.Contains(rec.text(), `held by "run 7/1 #abcd"`) {
 		t.Fatalf("failed=%v writes=%d\n%s", failed, w.writes, rec.text())
 	}
-	// A dry run does not need the lock.
-	if failed, _, _ := run(t, w, runOpts{dry: true}); failed {
-		t.Fatal("a dry run is blocked by the lock")
+	// A dry run does not take the lock, and reports it.
+	failed, rec, _ = run(t, w, runOpts{dry: true})
+	if failed || !strings.Contains(rec.text(), `lock: held by "run 7/1 #abcd"`) || w.takes != 0 {
+		t.Fatalf("a dry run must report the lock without taking it (takes=%d):\n%s", w.takes, rec.text())
 	}
 }
 
-func TestStaleLockIsReplaced(t *testing.T) {
+func TestDryRunReportsTheLockState(t *testing.T) {
 	w, _ := agedEdge()
-	w.lockHeld, w.lockSince = true, start.Add(-3*time.Hour)
+	if _, rec, _ := run(t, w, runOpts{dry: true}); !strings.Contains(rec.text(), "lock: free") || w.takes != 0 {
+		t.Fatalf("free lock not reported:\n%s", rec.text())
+	}
+	w.lockHeld, w.lockSince, w.lockHolder = true, start.Add(-3*time.Hour), "run 1/1 #00"
+	if _, rec, _ := run(t, w, runOpts{dry: true}); !strings.Contains(rec.text(), "lock: stale") || !strings.Contains(rec.text(), "remove /lock by hand") {
+		t.Fatalf("stale lock not reported:\n%s", rec.text())
+	}
+}
+
+// A stale lock is never taken over: two runs that both see it both stop, and the alert
+// names the lock, its age, its holder and the command to remove it.
+func TestStaleLockStopsEveryRun(t *testing.T) {
+	w, _ := agedEdge()
+	w.lockHeld, w.lockSince, w.lockHolder = true, start.Add(-3*time.Hour), "run 41/1 #dead"
+	for i := 0; i < 2; i++ {
+		failed, rec, _ := run(t, w, runOpts{scope: ScopeEdge})
+		text := rec.text()
+		if !failed || w.writes != 0 || len(w.keys) != 1 || !w.lockHeld || w.lockHolder != "run 41/1 #dead" {
+			t.Fatalf("run %d acted on a stale lock: writes=%d keys=%d\n%s", i, w.writes, len(w.keys), text)
+		}
+		for _, want := range []string{"is stale", `"run 41/1 #dead"`, "3h0m0s ago", "/lock", "remove /lock by hand"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("run %d: the alert lacks %q:\n%s", i, want, text)
+			}
+		}
+	}
+	if w.takes != 0 {
+		t.Errorf("a run tried to take a stale lock %d times", w.takes)
+	}
+}
+
+// A take with an unknown outcome that did write the lock: the run finds its own
+// holder, releases the lock and changes nothing.
+func TestAmbiguousTakeThatIsOursIsReleased(t *testing.T) {
+	w, _ := agedEdge()
+	w.takeAmbiguous = true
 	failed, rec, _ := run(t, w, runOpts{scope: ScopeEdge})
-	if failed || len(w.keys) != 2 || w.lockHeld {
-		t.Fatalf("a stale lock blocked the run: %v\n%s", w.keys, rec.text())
+	if !failed || w.lockHeld || w.writes != 0 || len(w.keys) != 1 || !strings.Contains(rec.text(), "released") {
+		t.Fatalf("held=%v writes=%d\n%s", w.lockHeld, w.writes, rec.text())
+	}
+}
+
+// The same unknown outcome, but the lock names another run (it won the race): it is
+// left alone.
+func TestAmbiguousTakeThatIsNotOursIsKept(t *testing.T) {
+	w, _ := agedEdge()
+	w.takeAmbiguous = true
+	other := lockStealer{lock{w}}
+	failed, _, _ := run(t, w, runOpts{scope: ScopeEdge, lock: other})
+	if !failed || !w.lockHeld || w.lockHolder != "run 99/1 #beef" || w.writes != 0 {
+		t.Fatalf("another run's lock was touched: held=%v holder=%q", w.lockHeld, w.lockHolder)
+	}
+}
+
+// lockStealer: the take fails with an unknown outcome while another run writes the
+// lock in between.
+type lockStealer struct{ lock }
+
+func (s lockStealer) Take(context.Context, string) error {
+	s.w.mu.Lock()
+	defer s.w.mu.Unlock()
+	s.w.lockHeld, s.w.lockSince, s.w.lockHolder = true, s.w.now, "run 99/1 #beef"
+	return errFake
+}
+
+// After a phase A rollback the deployed version is older than the latest one, whose
+// combined secret points at a deleted key: the legacy pair must stay.
+func TestLegacyPairStaysAfterARollback(t *testing.T) {
+	w := healthyWorld()
+	w.legacySecrets = true
+	w.probeFails = true
+	if failed, _, _ := run(t, w, runOpts{scope: ScopeEdge, force: rotation.ForceEdge}); !failed {
+		t.Fatal("setup: phase A should have been rolled back")
+	}
+	w.probeFails = false
+	if !w.combinedSecret || !w.legacySecrets {
+		t.Fatal("setup: the latest version should hold the combined secret")
+	}
+	failed, rec, _ := run(t, w, runOpts{scope: ScopeEdge})
+	if failed || !w.legacySecrets || contains(w.calls, "DeleteLegacyCredential") || !strings.Contains(rec.text(), "not the latest") {
+		t.Fatalf("the legacy pair was touched after a rollback:\n%s", rec.text())
+	}
+	// Once the latest version is the deployed one again, the cleanup happens.
+	w.deploy(w.keys[0].ID)
+	if failed, rec, _ = run(t, w, runOpts{scope: ScopeEdge}); failed || w.legacySecrets {
+		t.Fatalf("the consistent state did not clean up:\n%s", rec.text())
 	}
 }
 

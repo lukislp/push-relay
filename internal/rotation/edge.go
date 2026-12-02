@@ -63,6 +63,10 @@ type SecretState struct {
 	Combined bool
 	// Legacy: at least one secret of the old separate pair still exists.
 	Legacy bool
+	// DeployedIsLatest: the edge serves one version at 100 %, and it is the latest
+	// version, the one Combined and Legacy describe. After a rollback the deployed
+	// version can be an older one that still signs with the legacy pair.
+	DeployedIsLatest bool
 }
 
 // EdgeObservation is everything the edge state machine decides on.
@@ -131,14 +135,29 @@ func PlanEdge(obs EdgeObservation, now time.Time, p Policy, force bool) EdgePlan
 		// stale key, by contrast, still gets its phase A, and the run fails anyway.
 		plan.Decision = EdgeHold
 	}
-	// The healthy edge signs with a key of the user, and with the combined secret
-	// present it ignores the legacy pair: the pair can go, in any run that changes
-	// nothing else.
-	if plan.Decision == EdgeNothing && obs.Secrets.Checked && obs.Secrets.Combined && obs.Secrets.Legacy {
-		plan.CleanupLegacy = true
-		plan.Findings = append(plan.Findings, info("edge: the combined credential is in use; the legacy secret pair is deleted"))
-	}
+	plan.CleanupLegacy, plan.Findings = legacyCleanup(plan, obs, plan.Findings)
 	return plan
+}
+
+// legacyCleanup decides whether the legacy secret pair may be deleted. Every one of
+// these must hold: the run changes nothing else; the edge is ok and signs with the key
+// in use (both part of EdgeNothing); the deployed version is a single version at 100 %
+// and is the latest one; and that latest version holds the combined secret. Deleting a
+// secret deploys the latest version, so the latest one must be what already serves.
+func legacyCleanup(plan EdgePlan, obs EdgeObservation, fs []Finding) (bool, []Finding) {
+	s := obs.Secrets
+	if plan.Decision != EdgeNothing || !s.Checked || !s.Legacy {
+		return false, fs
+	}
+	switch {
+	case !s.Combined:
+		return false, append(fs, info("edge: the legacy secret pair is the edge's credential; it stays"))
+	case !s.DeployedIsLatest:
+		return false, append(fs, info("edge: the legacy secret pair stays: the deployed version is not the latest one (after a rollback?)"))
+	case obs.Health.Credential != plan.InUse.Fingerprint || !obs.Health.OK():
+		return false, append(fs, info("edge: the legacy secret pair stays: the edge does not report the key in use"))
+	}
+	return true, append(fs, info("edge: the deployed latest version uses the combined credential; the legacy secret pair is deleted"))
 }
 
 func hold(format string, a ...any) EdgePlan {

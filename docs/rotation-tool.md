@@ -84,10 +84,27 @@ also when it was stopped. A dry run takes no lock. The lock is the String parame
 `/push-relay/APP/ticket/rotate-lock/held` in the primary region:
 
 - It is created with `Overwrite: false`, which Parameter Store refuses atomically when the parameter
-  exists.
-- Its age comes from `DescribeParameters`; its value is never read.
-- A lock younger than 2 hours stops the run with an alert. An older one belongs to a run that died:
-  it is removed, then taken.
+  exists. Its description names the holder: `manual` or `run <GITHUB_RUN_ID>/<attempt>`, plus a
+  random suffix so each run is unique.
+- Its age and holder come from `DescribeParameters`; its value is never read.
+- A held lock stops the run with an alert.
+- **A stale lock (older than 2 hours) is never taken over.** Removing it and taking it would be two
+  calls, so two runs could both end up holding it. A stale lock means a job was killed while it
+  acted. The run stops with an alert that names the lock, its region, its holder, its age and the
+  command to remove it, for example
+  `aws ssm delete-parameter --region eu-central-1 --name /push-relay/APP/ticket/rotate-lock/held`.
+  Before running it, a person checks that no rotation run is active. A run whose edge phase A was
+  killed may have left a second key, which the next run handles by the state machine and its
+  abandon guard.
+- If a take fails with an unknown outcome (a timeout, say), the run reads the lock. If the lock
+  carries this run's own holder, the run releases it. Either way the run changes nothing.
+- A dry run takes no lock, but reports its state: free, held by whom and since when, or stale with
+  the removal command.
+
+**Never cancel an acting run.** A cancel during phase A runs the confirmation or the rollback to its
+end, which can take minutes. GitHub then usually kills the job, and a killed job leaks the lock: the
+next run stops with the stale-lock alert until a person removes it. Let an acting run finish. The
+runbook of the workflow PR (ADR section 10, PR 5) must repeat this rule.
 
 The lock works outside the workflow's `concurrency` group too, for example for a run started by hand
 from another branch or a second workflow. It needs no new IAM permission: its name lies inside the
@@ -101,8 +118,8 @@ the rotation role's policy, with `ssm:PutParameter` and `ssm:DeleteParameter`. T
 leave the key path. This is a one-line change to `infra/modules/aws-account-baseline`, plus moving
 `awsrotate.LockName`.
 
-Two stale-lock removers racing in the same second could both proceed. The abandon floor (below)
-still protects the edge key in that case.
+Because the tool never removes a lock itself, two runs can never both hold it. The abandon floor
+(below) still protects the edge key against a run outside the lock.
 
 **Relay keys.** For each key type, the planner reads the kids in both regions from metadata only.
 
@@ -160,9 +177,23 @@ successful proof therefore shows the edge's signature accepted by the register a
 proof of step 2, which signs with the same key and calls all four URLs.
 
 **Legacy secret pair.** When the combined secret `AWS_CREDENTIALS` exists, the edge signs with it and
-ignores the pair. In any acting run whose edge plan changes nothing else, with the edge healthy on a
-key of the user, the pair is deleted if it still exists. A failed delete is a warning and is retried
-by the next run. Phase B also deletes the pair at its end.
+ignores the pair. Deleting a secret deploys the Worker's **latest** version, and the secret list
+describes that latest version too. After a phase A rollback, though, the deployed version can be an
+older one that still signs with the pair, while the latest holds an `AWS_CREDENTIALS` that names a
+deleted key.
+
+An acting run whose edge plan changes nothing else therefore deletes the pair only when all of these
+hold:
+
+- the active deployment is a single version at 100 %;
+- that version is the latest version (highest `number` in `GET .../workers/scripts/NAME/versions`);
+- the latest version holds `AWS_CREDENTIALS`, and at least one legacy name still exists;
+- `/healthz` is `ok`, with the fingerprint of the key in use.
+
+Otherwise the cleanup is skipped with an info line, and a later run retries under the same
+conditions. A failed delete is a warning. Phase B also deletes the pair at its end, right after its
+own proof through the edge. All the reads are within the token's *Workers Scripts Edit* permission:
+deployments, versions and secret names.
 
 Phase B:
 
@@ -186,6 +217,15 @@ The fingerprint test uses the same vectors as the edge's tests.
 - **Masking:** the access key ids are masked, but the new secret is not passed to `::add-mask::`.
   Masking it would print it to stdout as a workflow command. It never leaves memory and the two
   request bodies, which are wiped after use.
+- **Known Go limit:** the tool wipes the buffers it controls: the new secret, the relay key, and the
+  request and response bodies. Some copies are out of its reach:
+  - the secret is converted to a Go `string` for the SigV4 signer of the direct proof;
+  - the HTTP stack and `encoding/xml` keep internal copies;
+  - the garbage collector may move or keep old copies;
+  - strings cannot be overwritten in Go.
+
+  These copies live only in the process memory of a short-lived job and are never written anywhere.
+  `ssmkeys` has the same limit.
 - **Alerting:** a separate `rotate alert` subcommand for the workflow's `if: failure()` step, not a
   publish inside `rotate run`. That way one failed job sends one alert, even when the tool itself
   crashed.
@@ -218,4 +258,7 @@ The fingerprint test uses the same vectors as the edge's tests.
     succeeds under the rotation role, a second create is refused with `ParameterAlreadyExists`,
     `DescribeParameters` with the `Name`/`Equals` filter shows its date, and the relay's `/healthz`
     stays `ok` while it exists. The last point confirms that the relay never reads it.
-11. `GET .../workers/scripts/NAME/secrets` lists the secret names under the custom token.
+11. `GET .../workers/scripts/NAME/secrets` lists the secret names under the custom token, and
+    `GET .../versions` lists the versions with their `number`, the highest being the deployed one
+    after a normal deploy.
+12. The stale-lock alert's removal command works as printed.

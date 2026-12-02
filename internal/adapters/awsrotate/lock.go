@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/lukislp/push-relay/internal/rotationports"
@@ -21,7 +22,8 @@ const LockName = "/ticket/rotate-lock/held"
 
 // RunLock is the rotation tool's run lock: a String parameter created with
 // Overwrite false, which Parameter Store refuses atomically when it exists. Its age
-// comes from DescribeParameters (LastModifiedDate), its value is never read.
+// and holder come from DescribeParameters (LastModifiedDate, Description); its value is
+// never read. A stale lock is never removed by the tool, only by a person.
 type RunLock struct {
 	c      *Client
 	name   string
@@ -45,38 +47,57 @@ func (l *RunLock) ssm(ctx context.Context, op string, body []byte) (answer, erro
 	return ks.call(ctx, l.region, op, body)
 }
 
-// Observe reports whether the lock exists and when it was written.
-func (l *RunLock) Observe(ctx context.Context) (bool, time.Time, error) {
+// descriptionPrefix starts the lock's description; the holder follows it.
+const descriptionPrefix = "push-relay rotation run lock: "
+
+// Where names the lock and the command that removes it by hand.
+func (l *RunLock) Where() rotationports.LockLocation {
+	return rotationports.LockLocation{
+		Region:       l.region,
+		Name:         l.name,
+		RemoveByHand: "aws ssm delete-parameter --region " + l.region + " --name " + l.name,
+	}
+}
+
+// Observe reports whether the lock exists, when it was written and its holder (from
+// the description, which DescribeParameters returns; the value is never read).
+func (l *RunLock) Observe(ctx context.Context) (rotationports.LockInfo, error) {
 	body, err := json.Marshal(map[string]any{
 		"ParameterFilters": []map[string]any{{"Key": "Name", "Option": "Equals", "Values": []string{l.name}}},
 		"MaxResults":       describePageSize,
 	})
 	if err != nil {
-		return false, time.Time{}, &Error{Op: "lock observe", Detail: "the request cannot be built"}
+		return rotationports.LockInfo{}, &Error{Op: "lock observe", Detail: "the request cannot be built"}
 	}
 	a, err := l.ssm(ctx, "DescribeParameters", body)
 	if err != nil {
-		return false, time.Time{}, err
+		return rotationports.LockInfo{}, err
 	}
 	var doc struct {
 		Parameters []struct {
 			Name             string  `json:"Name"`
+			Description      string  `json:"Description"`
 			LastModifiedDate float64 `json:"LastModifiedDate"`
 		} `json:"Parameters"`
 	}
 	if err := json.Unmarshal(a.body, &doc); err != nil {
-		return false, time.Time{}, &Error{Op: "lock observe", Status: a.status, Detail: "the answer is not the expected JSON"}
+		return rotationports.LockInfo{}, &Error{Op: "lock observe", Status: a.status, Detail: "the answer is not the expected JSON"}
 	}
 	for _, p := range doc.Parameters {
-		if p.Name == l.name {
-			if p.LastModifiedDate <= 0 || math.IsInf(p.LastModifiedDate, 0) || math.IsNaN(p.LastModifiedDate) {
-				return false, time.Time{}, &Error{Op: "lock observe", Status: a.status, Detail: "the lock has no valid date"}
-			}
-			sec, frac := math.Modf(p.LastModifiedDate)
-			return true, time.Unix(int64(sec), int64(frac*1e9)).UTC(), nil
+		if p.Name != l.name {
+			continue
 		}
+		if p.LastModifiedDate <= 0 || math.IsInf(p.LastModifiedDate, 0) || math.IsNaN(p.LastModifiedDate) {
+			return rotationports.LockInfo{}, &Error{Op: "lock observe", Status: a.status, Detail: "the lock has no valid date"}
+		}
+		sec, frac := math.Modf(p.LastModifiedDate)
+		holder, _ := strings.CutPrefix(p.Description, descriptionPrefix)
+		if !holderPattern.MatchString(holder) {
+			holder = "(unreadable holder)"
+		}
+		return rotationports.LockInfo{Exists: true, Since: time.Unix(int64(sec), int64(frac*1e9)).UTC(), Holder: holder}, nil
 	}
-	return false, time.Time{}, nil
+	return rotationports.LockInfo{}, nil
 }
 
 // Take creates the lock; an existing one is rotationports.ErrLockHeld. holder is a
@@ -87,7 +108,7 @@ func (l *RunLock) Take(ctx context.Context, holder string) error {
 	}
 	body, err := json.Marshal(map[string]any{
 		"Name": l.name, "Type": "String", "Value": "held", "Overwrite": false, "Tier": "Standard",
-		"Description": "push-relay rotation run lock: " + holder,
+		"Description": descriptionPrefix + holder,
 	})
 	if err != nil {
 		return &Error{Op: "lock take", Detail: "the request cannot be built"}

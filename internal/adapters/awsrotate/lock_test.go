@@ -18,6 +18,7 @@ func TestRunLock(t *testing.T) {
 	var mu sync.Mutex
 	var held bool
 	var created float64
+	var description string
 	var lastPut map[string]any
 	f := newFake(t, func(r request) (int, string, map[string]string) {
 		mu.Lock()
@@ -38,7 +39,7 @@ func TestRunLock(t *testing.T) {
 			if !held {
 				return 200, `{"Parameters":[]}`, nil
 			}
-			b, _ := json.Marshal(map[string]any{"Parameters": []map[string]any{{"Name": name, "LastModifiedDate": created}}})
+			b, _ := json.Marshal(map[string]any{"Parameters": []map[string]any{{"Name": name, "LastModifiedDate": created, "Description": description}}})
 			return 200, string(b), nil
 		case "AmazonSSM.PutParameter":
 			_ = json.Unmarshal(r.body, &lastPut)
@@ -49,6 +50,7 @@ func TestRunLock(t *testing.T) {
 				return 400, `{"__type":"ParameterAlreadyExists"}`, nil
 			}
 			held, created = true, 1803871020.5
+			description, _ = lastPut["Description"].(string)
 			return 200, `{"Version":1}`, nil
 		case "AmazonSSM.DeleteParameter":
 			if !held {
@@ -64,8 +66,11 @@ func TestRunLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if exists, _, err := l.Observe(ctx); err != nil || exists {
-		t.Fatalf("observe free: %v %v", exists, err)
+	if info, err := l.Observe(ctx); err != nil || info.Exists {
+		t.Fatalf("observe free: %+v %v", info, err)
+	}
+	if w := l.Where(); w.Region != "eu-central-1" || w.RemoveByHand != "aws ssm delete-parameter --region eu-central-1 --name /push-relay/app/ticket/rotate-lock/held" {
+		t.Fatalf("where = %+v", w)
 	}
 	if err := l.Take(ctx, "run 123/1"); err != nil {
 		t.Fatal(err)
@@ -76,9 +81,9 @@ func TestRunLock(t *testing.T) {
 	if err := l.Take(ctx, "run 124/1"); !errors.Is(err, rotationports.ErrLockHeld) {
 		t.Fatalf("a second take: %v", err)
 	}
-	exists, since, err := l.Observe(ctx)
-	if err != nil || !exists || since.Unix() != 1803871020 || since.Location() != time.UTC {
-		t.Fatalf("observe held: %v %v %v", exists, since, err)
+	info, err := l.Observe(ctx)
+	if err != nil || !info.Exists || info.Since.Unix() != 1803871020 || info.Since.Location() != time.UTC || info.Holder != "run 123/1" {
+		t.Fatalf("observe held: %+v %v", info, err)
 	}
 	if err := l.Release(ctx); err != nil {
 		t.Fatal(err)

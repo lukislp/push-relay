@@ -127,6 +127,8 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
 		_, _ = rw.Write([]byte(`<PublishResponse/>`))
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/secrets"):
 		_, _ = rw.Write([]byte(`{"success":true,"result":[{"name":"AWS_CREDENTIALS","type":"secret_text"}]}`))
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/versions"):
+		_, _ = rw.Write([]byte(`{"success":true,"result":{"items":[{"id":"11111111-2222-3333-4444-555555555555","number":3}]}}`))
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/deployments"):
 		_, _ = rw.Write([]byte(`{"success":true,"result":{"deployments":[{"versions":[{"version_id":"11111111-2222-3333-4444-555555555555","percentage":100}]}]}}`))
 	case strings.HasPrefix(r.URL.Path, "/2021-10-31/functions/"):

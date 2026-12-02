@@ -117,6 +117,7 @@ type Rotator struct {
 	d      Deps
 	o      Options
 	t      Timing
+	holder string
 	failed bool
 }
 
@@ -137,8 +138,18 @@ func New(d Deps, o Options, t Timing) (*Rotator, error) {
 	if t.Attempts < 1 {
 		return nil, errors.New("rotator: at least one attempt is required")
 	}
-	if !o.DryRun && d.Lock == nil {
-		return nil, errors.New("rotator: an acting run needs the run lock")
+	holder := o.Holder
+	if !o.DryRun {
+		if d.Lock == nil || d.Random == nil {
+			return nil, errors.New("rotator: an acting run needs the run lock and randomness")
+		}
+		// A random suffix makes the holder unique, so a run recognises its own lock
+		// after a take with an unknown outcome even when two runs share a name.
+		nonce := make([]byte, 4)
+		if _, err := io.ReadFull(d.Random, nonce); err != nil {
+			return nil, errors.New("rotator: the randomness source failed")
+		}
+		holder = fmt.Sprintf("%s #%x", o.Holder, nonce)
 	}
 	if o.Scope.relay() {
 		if err := rotation.ValidateRegions(o.Regions); err != nil {
@@ -151,7 +162,7 @@ func New(d Deps, o Options, t Timing) (*Rotator, error) {
 	if o.Scope.edge() && (d.AccessKeys == nil || d.AccessKeyWriter == nil || d.Endpoints == nil || d.Prober == nil || d.EdgeConfig == nil || d.EdgeWriter == nil) {
 		return nil, errors.New("rotator: the edge scope needs the access key, endpoint, prober and edge config ports")
 	}
-	return &Rotator{d: d, o: o, t: t}, nil
+	return &Rotator{d: d, o: o, t: t, holder: holder}, nil
 }
 
 // report forwards a finding and remembers an alert.
@@ -185,7 +196,11 @@ func (r *Rotator) Run(ctx context.Context) (failed bool) {
 	}
 	r.infof("run at %s, scope %s, force %s, lead %s (%s)", now.UTC().Format(time.RFC3339), r.o.Scope, r.o.Force, r.o.Policy.Lead, mode)
 
-	if !r.o.DryRun {
+	if r.o.DryRun {
+		if r.d.Lock != nil {
+			r.reportLock(ctx, now)
+		}
+	} else {
 		if !r.takeLock(ctx, now) {
 			return r.failed
 		}
@@ -298,33 +313,65 @@ func (r *Rotator) phaseAReadable(ctx context.Context) bool {
 }
 
 // takeLock takes the run lock (section 6, overlapping runs). A held lock changes
-// nothing and alerts; a stale one is removed first.
+// nothing and alerts. A stale lock is never taken over: removing it and taking it are
+// two calls, so two runs could both end up holding it. It means a job was killed; a
+// person removes it with the command the alert names.
 func (r *Rotator) takeLock(ctx context.Context, now time.Time) bool {
-	exists, since, err := r.d.Lock.Observe(ctx)
+	info, err := r.d.Lock.Observe(ctx)
 	if err != nil {
 		r.alertf("lock: reading the run lock failed (%s); nothing is changed", errText(err))
 		return false
 	}
-	switch rotation.JudgeLock(exists, since, now, r.o.Policy) {
+	where := r.d.Lock.Where()
+	switch rotation.JudgeLock(info.Exists, info.Since, now, r.o.Policy) {
 	case rotation.LockHeld:
-		r.alertf("lock: another run has held the run lock since %s; nothing is changed", since.UTC().Format(time.RFC3339))
+		r.alertf("lock: the run lock is held by %q since %s; nothing is changed", info.Holder, info.Since.UTC().Format(time.RFC3339))
 		return false
 	case rotation.LockStale:
-		r.warnf("lock: removing a stale run lock from %s", since.UTC().Format(time.RFC3339))
-		if err := r.d.Lock.Release(ctx); err != nil {
-			r.alertf("lock: removing the stale run lock failed (%s); nothing is changed", errText(err))
-			return false
-		}
-	}
-	if err := r.d.Lock.Take(ctx, r.o.Holder); err != nil {
-		if errors.Is(err, rotationports.ErrLockHeld) {
-			r.alertf("lock: another run took the run lock first; nothing is changed")
-		} else {
-			r.alertf("lock: taking the run lock failed (%s); nothing is changed", errText(err))
-		}
+		r.alertf("lock: the run lock %s in %s is stale: held by %q since %s (%s ago), so a run was killed while it acted. "+
+			"Nothing is changed. Check that no rotation run is active, then remove it by hand: %s",
+			where.Name, where.Region, info.Holder, info.Since.UTC().Format(time.RFC3339), now.Sub(info.Since).Round(time.Minute), where.RemoveByHand)
 		return false
 	}
-	return true
+	err = r.d.Lock.Take(ctx, r.holder)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, rotationports.ErrLockHeld):
+		r.alertf("lock: another run took the run lock first; nothing is changed")
+		return false
+	}
+	// The outcome is unknown (a timeout, say): the marker may have been written. Look,
+	// and if it is ours, give it back; either way this run changes nothing.
+	r.alertf("lock: taking the run lock failed (%s); nothing is changed", errText(err))
+	rctx := context.WithoutCancel(ctx)
+	seen, oerr := r.d.Lock.Observe(rctx)
+	switch {
+	case oerr != nil:
+		r.alertf("lock: the run lock cannot be read after the failed take (%s); if it names %q, remove it by hand: %s", errText(oerr), r.holder, where.RemoveByHand)
+	case seen.Exists && seen.Holder == r.holder:
+		r.releaseLock(ctx)
+		r.infof("lock: the failed take had written the lock after all; it was released")
+	}
+	return false
+}
+
+// reportLock tells what a dry run sees of the lock, without taking it.
+func (r *Rotator) reportLock(ctx context.Context, now time.Time) {
+	info, err := r.d.Lock.Observe(ctx)
+	if err != nil {
+		r.warnf("lock: reading the run lock failed (%s)", errText(err))
+		return
+	}
+	switch rotation.JudgeLock(info.Exists, info.Since, now, r.o.Policy) {
+	case rotation.LockFree:
+		r.infof("lock: free")
+	case rotation.LockHeld:
+		r.infof("lock: held by %q since %s; an acting run would stop", info.Holder, info.Since.UTC().Format(time.RFC3339))
+	case rotation.LockStale:
+		r.warnf("lock: stale, held by %q since %s; an acting run would stop until it is removed by hand: %s",
+			info.Holder, info.Since.UTC().Format(time.RFC3339), r.d.Lock.Where().RemoveByHand)
+	}
 }
 
 // releaseLock runs even when the run was stopped.

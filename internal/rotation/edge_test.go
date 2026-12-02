@@ -181,11 +181,12 @@ func TestLegacyCleanup(t *testing.T) {
 		secrets SecretState
 		want    bool
 	}{
-		{"combined in use, legacy left: clean up", young, SecretState{Checked: true, Combined: true, Legacy: true}, true},
-		{"no combined secret: the pair is the credential, keep it", young, SecretState{Checked: true, Legacy: true}, false},
-		{"nothing left over", young, SecretState{Checked: true, Combined: true}, false},
-		{"not observed", young, SecretState{Combined: true, Legacy: true}, false},
-		{"phase A due: not while in flux", []EdgeKey{key(id, true, now.Add(-90*day))}, SecretState{Checked: true, Combined: true, Legacy: true}, false},
+		{"everything consistent: clean up", young, SecretState{Checked: true, Combined: true, Legacy: true, DeployedIsLatest: true}, true},
+		{"rolled back, the latest version is not deployed: keep", young, SecretState{Checked: true, Combined: true, Legacy: true}, false},
+		{"no combined secret: the pair is the credential, keep it", young, SecretState{Checked: true, Legacy: true, DeployedIsLatest: true}, false},
+		{"nothing left over", young, SecretState{Checked: true, Combined: true, DeployedIsLatest: true}, false},
+		{"not observed", young, SecretState{Combined: true, Legacy: true, DeployedIsLatest: true}, false},
+		{"phase A due: not while in flux", []EdgeKey{key(id, true, now.Add(-90*day))}, SecretState{Checked: true, Combined: true, Legacy: true, DeployedIsLatest: true}, false},
 	} {
 		got := PlanEdge(EdgeObservation{Keys: tt.keys, Health: healthy(id), Token: tok, Secrets: tt.secrets}, now, p, false)
 		if got.CleanupLegacy != tt.want {
