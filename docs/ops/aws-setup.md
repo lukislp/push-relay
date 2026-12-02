@@ -687,6 +687,10 @@ role is denied every change to the rotation role.
       shortest lead the tool allows (2 hours). Rerun after the activation hour.
    4. Only after all of that, `gh variable set ROTATION_SCHEDULE_ENABLED --body true`.
 
+   Never cancel a run with `dry_run: false` while it acts. A cancel during the edge swap usually ends in a
+   kill, which leaves the run lock behind. The next runs then stop with an alert until the lock is removed
+   by hand, using the command the alert names (`docs/rotation-tool.md`).
+
    Add a calendar reminder for 100 days: GitHub turns scheduled workflows off after 60 days without
    repository activity (ADR 0002, decision 8). Each run also warns in its job summary when the last commit on
    `main` is older than 45 days.
