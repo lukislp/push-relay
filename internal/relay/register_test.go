@@ -82,7 +82,7 @@ func TestFirstRegistrationIssuesATicketAfterTheVerifierAcceptedExactlyTheHash(t 
 	if !bytes.Equal(tk.AttestedKey, f.ver.key) || tk.ServerID != f.srv.id || tk.Token != testToken {
 		t.Fatalf("ticket does not carry the verified key, server and token: %s", tk)
 	}
-	wantRef, err := core.DeviceRef(f.ring(core.PurposeDeviceRef), core.PlatformIOS, f.srv.id, testToken)
+	wantRef, err := core.DeviceRef(f.ring(core.PurposeDeviceRef), f.clock.Now(), core.PlatformIOS, f.srv.id, testToken)
 	if err != nil || out.Issued.DeviceRef != wantRef {
 		t.Fatalf("device_ref = %q, want %q (%v)", out.Issued.DeviceRef, wantRef, err)
 	}

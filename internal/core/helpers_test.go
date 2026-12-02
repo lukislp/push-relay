@@ -23,7 +23,7 @@ func testKey(b byte) []byte { return bytes.Repeat([]byte{b}, KeyLen) }
 
 func testRing(t testing.TB, purpose Purpose, fill byte) *KeyRing {
 	t.Helper()
-	r, err := NewKeyRing(purpose, "k1", map[string][]byte{"k0": testKey(fill + 1), "k1": testKey(fill)})
+	r, err := NewKeyRing(purpose, map[string][]byte{"k0": testKey(fill + 1), "k1": testKey(fill)})
 	if err != nil {
 		t.Fatal(err)
 	}

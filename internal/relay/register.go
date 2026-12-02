@@ -128,7 +128,7 @@ func (r *Register) Run(ctx context.Context, body []byte) RegisterOutcome {
 	if err != nil {
 		return refused(core.Unavailable(false))
 	}
-	ref, err := core.DeviceRef(refRing, reg.Platform, reg.ServerID, reg.Token)
+	ref, err := core.DeviceRef(refRing, now, reg.Platform, reg.ServerID, reg.Token)
 	if err != nil {
 		return refused(core.Unavailable(false))
 	}

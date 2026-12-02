@@ -42,30 +42,17 @@ var keyTypeOf = map[core.Purpose]string{
 	core.PurposeDeviceRef: ports.KeyTypeDeviceRef,
 }
 
-// CurrentKID returns the kid that signs among keys: the highest in byte order, the
-// rotation rule of the key runbook (docs/ops, section "Keys"). Every kid stays accepted for
-// verification; only issuing uses this one. The rule is byte order, not numeric
-// order: "20261201-10" sorts before "20261201-2", so an owner who may exceed nine
-// keys a day pads the counter. An empty map has no current kid.
-func CurrentKID(keys map[string][]byte) (string, bool) {
-	best, found := "", false
-	for kid := range keys {
-		if !found || kid > best {
-			best, found = kid, true
-		}
-	}
-	return best, found
-}
-
-// BuildRing builds the ring of one purpose from the keys of a source: all of them are
-// accepted, the highest kid is current. The key bytes are copied, so the caller may
-// wipe its map. The error says what is wrong with the set, never what a key holds.
+// BuildRing builds the ring of one purpose from the keys of a source: every kid is
+// accepted for verifying and opening, and the ring itself decides which kid signs at a
+// given time (core.SelectKID, ADR 0002, section 3.1): the highest kid whose activation
+// time has come. A kid is loaded as soon as the source returns it and signs only from
+// its activation hour. The key bytes are copied, so the caller may wipe its map. The
+// error says what is wrong with the set, never what a key holds.
 func BuildRing(purpose core.Purpose, keys map[string][]byte) (*core.KeyRing, error) {
-	current, ok := CurrentKID(keys)
-	if !ok {
+	if len(keys) == 0 {
 		return nil, ports.ErrNoKeys
 	}
-	return core.NewKeyRing(purpose, current, keys)
+	return core.NewKeyRing(purpose, keys)
 }
 
 // slot is the cache entry of one purpose.

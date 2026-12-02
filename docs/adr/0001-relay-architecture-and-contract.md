@@ -107,13 +107,17 @@ The strings ship in the app bundle. A server cannot send alert text in clear.
 | Key | Held by | Purpose | Rotation |
 | --- | --- | --- | --- |
 | Server key (Ed25519) | Each self-hosted server | Signs envelopes. `server_id = base64url(SHA-256(public key))`. | Rotation is a new identity: every device re-registers at its next app start. |
-| Ticket key (AES-256-GCM) | Relay instance | Encrypts and authenticates tickets. | `kid` in the ticket. Current and previous key are accepted for one ticket lifetime. |
-| Challenge key (HMAC-SHA-256) | Relay instance | Authenticates stateless challenges. | `kid` in the challenge. Overlap of ten minutes. |
-| Device reference key (HMAC-SHA-256) | Relay instance | Derives `device_ref` from the `server_id` and the push token. | Only on compromise, not with the ticket key. Every reference then changes at the device's next renewal; servers must not key their rows by it. |
+| Ticket key (AES-256-GCM) | Relay instance | Encrypts and authenticates tickets. | `kid` in the ticket. An old key is accepted for 97 days after its successor became active (30 days of life, 60 days of renewal grace, 7 days of margin; [ADR 0002](0002-automated-key-rotation.md), section 3.2). |
+| Challenge key (HMAC-SHA-256) | Relay instance | Authenticates stateless challenges. | `kid` in the challenge. An old key is accepted for one day after its successor became active. |
+| Device reference key (HMAC-SHA-256) | Relay instance | Derives `device_ref` from the `server_id` and the push token. | Only on compromise, not with the ticket key. Every reference then changes at the device's next renewal; servers must not key their rows by it. An old key is dropped one day after its successor became active. |
 | APNs key (`.p8`) | Relay instance | Provider token for one bundle id and environment. | New key in the developer portal, both regions updated, old key revoked. |
 | Content key (AES-256-GCM) | Device and its server | End-to-end encryption of alert content. | New key on install, on server switch and on sign-in. |
 | Attested key (P-256) | Device (Secure Enclave) | Proves a genuine app instance. | Once per install. |
 | Worker credential | Edge worker of one app | Signs requests to that app's function URLs. | Automated, every 90 days. |
+
+A `kid` carries the time from which it signs (`YYYYMMDDHH-n`, or `YYYYMMDD-n` for the older form). The relay loads
+a new `kid` at once and signs with it only from that time, so that every instance in both regions knows the
+key before any of them uses it ([ADR 0002](0002-automated-key-rotation.md), section 3.1).
 
 Keys reach the relay through the `KeySource` port. On AWS the owner places
 them in SSM Parameter Store in both regions. OpenTofu refers to parameters by

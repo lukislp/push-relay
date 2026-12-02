@@ -135,7 +135,7 @@ func TestTheKidSyntaxIsTheCoresKidSyntax(t *testing.T) {
 		"a", "A", "0", "_", "-", "a-b_C9", "0123456789abcdef", "0123456789abcdefg", "", "a.b", "a b", "a/b", "é", "a\n", "a%41", "..", "20261201-1", "AB12CD34EF",
 		strings.Repeat("x", 16), strings.Repeat("x", 17),
 	} {
-		_, err := core.NewKeyRing(core.PurposeTicket, kid, map[string][]byte{kid: key})
+		_, err := core.NewKeyRing(core.PurposeTicket, map[string][]byte{kid: key})
 		if coreAccepts, ours := err == nil, validKID(kid); coreAccepts != ours {
 			t.Errorf("kid %q: core accepts = %v, adapter accepts = %v", kid, coreAccepts, ours)
 		}

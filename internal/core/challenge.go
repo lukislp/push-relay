@@ -56,7 +56,7 @@ func IssueChallenge(ring *KeyRing, now time.Time, rnd io.Reader) (string, error)
 		return "", errors.New("core: challenge expiry before 1970")
 	}
 	binary.BigEndian.PutUint64(payload[challengeNonceLen:], uint64(expiry))
-	kid := ring.CurrentKID()
+	kid := ring.CurrentKID(now)
 	key, _ := ring.key(kid)
 	mac := challengeMAC(key, kid, payload)
 	return challengeTag + "." + kid + "." + encodeB64(payload) + "." + encodeB64(mac), nil

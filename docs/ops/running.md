@@ -39,8 +39,9 @@ A 32-byte key is written as standard base64 with padding, 44 characters, which i
 is tolerated around the text. A different length, a different alphabet or a missing
 padding is an error. A provider key is not decoded.
 
-The **highest `kid` in byte order signs**; every `kid` present is accepted when
-verifying. Pad a counter if it can exceed nine (`20261201-02`, not `20261201-2`),
+The **highest `kid` in byte order whose activation time has come signs**; every `kid` present is
+accepted when verifying. A `YYYYMMDDHH-n` kid is active from that UTC hour, a `YYYYMMDD-n` kid from 00:00 UTC of
+that day, any other kid at once (ADR 0002, section 3.1). Pad a counter if it can exceed nine (`20261201-02`, not `20261201-2`),
 because `20261201-10` sorts before `20261201-2`.
 
 ### Source `env`
