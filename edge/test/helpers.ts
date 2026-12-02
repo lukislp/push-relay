@@ -1,11 +1,16 @@
 // Test helpers. Every key here is generated inside the test run and protects nothing (test only).
 
+import { createKeyHasher } from "../src/adapters/keyed-hash.js";
 import { encodeBase64Url } from "../src/core/base64url.js";
 import { parseConfig } from "../src/core/config.js";
 import { createHandler } from "../src/core/handler.js";
 import type { Deps, Limiters, RateLimiter, Upstream, UpstreamRequest, UpstreamResult } from "../src/core/ports.js";
 import { computeServerId, signatureInput } from "../src/core/signature.js";
 import type { AppConfig, PushType, Urgency } from "../src/core/types.js";
+
+/** Test-only secret of the rate limit key hash. It protects nothing. */
+export const TEST_HASH_SECRET = "test-only-rate-limit-secret-0123456789";
+export const testHasher = createKeyHasher(TEST_HASH_SECRET);
 
 export const HOST = "push.example.test";
 export const APP = "test-app";
@@ -123,7 +128,7 @@ export function rig(options: { config?: Record<string, unknown>; script?: Script
   const limiters = fakeLimiters();
   const upstream = fakeUpstream(options.script);
   const address = options.address === undefined ? "203.0.113.7" : options.address;
-  const deps: Deps = { limiters, upstream, clientAddress: () => address };
+  const deps: Deps = { limiters, keyHasher: testHasher, upstream, clientAddress: () => address };
   return { handle: createHandler(config, deps), limiters, upstream, config };
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { createHandler } from "../src/core/handler.js";
 import { URGENCIES } from "../src/core/types.js";
-import { APP, HOST, generateTestKey, get, jsonResult, paddedEnvelopeBytes, post, pushRequest, rig } from "./helpers.js";
+import { APP, HOST, generateTestKey, get, jsonResult, paddedEnvelopeBytes, post, pushRequest, rig, testHasher } from "./helpers.js";
 import type { TestKey } from "./helpers.js";
 
 async function body(response: Response): Promise<Record<string, unknown>> {
@@ -18,10 +19,26 @@ describe("per-IP limit", () => {
     expect(r.upstream.requests).toHaveLength(0);
   });
 
-  it("uses the client address only as the limiter key", async () => {
+  it("hands the limiter a keyed hash of the client address, never the address", async () => {
     const r = rig({ address: "198.51.100.9" });
     await r.handle(post("/v1/challenge"));
-    expect(r.limiters.ip.calls).toEqual(["ip:198.51.100.9"]);
+    expect(r.limiters.ip.calls).toEqual([await testHasher.hash("ip", ["198.51.100.9"])]);
+    expect(r.limiters.ip.calls.join()).not.toContain("198.51.100.9");
+  });
+
+  it("fails closed when the key hash cannot be made", async () => {
+    const r = rig();
+    const handle = createHandler(r.config, {
+      limiters: r.limiters,
+      keyHasher: { hash: () => Promise.reject(new Error("no key")) },
+      upstream: r.upstream,
+      clientAddress: () => "198.51.100.9",
+    });
+    const response = await handle(post("/v1/challenge"));
+    expect(response.status).toBe(503);
+    expect(await body(response)).toEqual({ result: "unavailable", handed_off: false });
+    expect(r.limiters.ip.calls).toEqual([]);
+    expect(r.upstream.requests).toHaveLength(0);
   });
 
   it("counts every route, health included, against the IP bucket", async () => {
@@ -69,12 +86,13 @@ describe("per-server limit", () => {
     }
   });
 
-  it("counts a verified envelope against app_id plus server_id", async () => {
+  it("counts a verified envelope against a keyed hash of app_id plus server_id, never the raw id", async () => {
     const key = await generateTestKey();
     const r = rig();
     const response = await r.handle(await pushRequest(key));
     expect(response.status).toBe(200);
-    expect(r.limiters.server.normal.calls).toEqual([`server:${APP}:${key.serverId}`]);
+    expect(r.limiters.server.normal.calls).toEqual([await testHasher.hash("server", [APP, key.serverId])]);
+    expect(r.limiters.server.normal.calls.join()).not.toContain(key.serverId);
   });
 
   it("answers rate_limited with the window of that urgency when the server bucket is exhausted", async () => {

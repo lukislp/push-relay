@@ -20,12 +20,13 @@ function handlerFor(env: Env): Handler {
   const runtime = loadRuntime(env);
   const handler = createHandler(runtime.config, {
     limiters: runtime.limiters,
+    keyHasher: runtime.keyHasher,
     upstream: createUpstream({
       credentials: runtime.credentials,
       fetchImpl: (request) => fetch(request),
       now: () => new Date(),
     }),
-    // The address is read here and handed on as a limiter key only; it goes nowhere else.
+    // The address is read here and handed on to be hashed into a limiter key; it goes nowhere else.
     clientAddress: (request) => request.headers.get("cf-connecting-ip"),
   });
   handlers.set(env, handler);
