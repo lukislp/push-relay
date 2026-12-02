@@ -267,15 +267,26 @@ The query selects metadata only, and `--with-decryption` is not set, so no value
 
 ### Rotation with an overlap
 
-Per ADR section 4 the relay accepts the current and the previous key for an
-overlap, identified by the `kid`. To rotate:
+The relay accepts **every** `kid` it finds under a key type, and signs with the
+highest one. [ADR 0002](../adr/0002-automated-key-rotation.md) automates this
+rotation and sets the windows below. Until then, to rotate by hand:
 
 1. Create the new key under a new `kid` in both regions (commands above). The
    old parameter stays.
-2. The relay starts signing with the highest `kid` and still accepts the one
-   below it.
+2. The relay starts signing with the highest `kid` at each function's next key
+   refresh (at most ten minutes, or the next cold start). Every older `kid` is
+   still accepted for as long as its parameter exists. The two regions and the
+   individual functions do not switch at the same moment (ADR 0002, section
+   1.3). Write both regions straight after each other, and rotate the ticket key
+   in a quiet hour.
 3. After the overlap, delete the old parameter in both regions:
-   - ticket and device reference keys: one ticket lifetime, 30 days;
+   - ticket key: **97 days** after the new key started signing. A ticket is
+     valid for 30 days and can still be renewed for 60 days after it expires,
+     and 7 days are margin (ADR 0002, section 3.2). Deleting it sooner makes
+     those renewals fail with `ticket_invalid`.
+   - device reference key: one day. It is rotated only on demand, for example
+     after a compromise (ADR 0002, decision 1), and an old key is never used
+     to verify anything;
    - challenge key: ten minutes;
    - APNs key: after the new Apple key works in both regions, revoke the old one
      in the developer portal, then delete the parameter.
