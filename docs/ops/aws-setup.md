@@ -571,6 +571,82 @@ step 2 would be a real hole, and must be fixed before anything else is done.
 Do not treat "step 2 was refused" as proof on its own, because a typo also
 refuses.
 
+## 9. Key rotation role and environment (owner only)
+
+[ADR 0002](../adr/0002-automated-key-rotation.md) automates the rotation of the Worker's access key and of the
+relay keys. The rotation workflow runs under its own role, `PREFIX-APP-rotate`, one per app. The deploy role
+cannot create it (its boundary does not allow access key actions, on purpose), so the owner applies it with the
+bootstrap, as in "Adding permissions later" (section 3). Nothing rotates until the workflow and the rotation
+tool exist and the owner has dispatched a first run.
+
+What the role can do:
+
+- manage the access keys of exactly one IAM user, `PREFIX-APP-edge`: list, create, update, delete, read the
+  last-used date;
+- write and delete, never read, the SSM parameters `/PREFIX/APP/{ticket,challenge,device-ref}/*` in both
+  regions, and list parameter names and metadata (`ssm:DescribeParameters`);
+- read the function URL configuration of `PREFIX-APP-*` in both regions;
+- publish to the alarm topic `PREFIX-APP-alarms` in the primary region.
+
+What it is denied, whatever else is added: overwriting an existing key parameter (`ssm:Overwrite`), every SSM
+read and `kms:Decrypt`, and every SSM action on `/PREFIX/APP/apns-*`. The APNs key stays manual. The deploy
+role is denied every change to the rotation role.
+
+1. **Re-apply the bootstrap.** In the bootstrap tfvars file outside the repository, add the apps:
+
+   ```hcl
+   rotation_apps = ["studyatrium"]
+   ```
+
+   Then plan and apply as in section 3:
+
+   ```sh
+   cd infra/bootstrap
+   tofu init
+   tofu plan  -var-file=/path/outside/repo/bootstrap.tfvars -out=bootstrap.tfplan
+   tofu apply bootstrap.tfplan
+   tofu output rotation_role_arns
+   ```
+
+   Read the plan first: it should add `aws_iam_role.rotate["studyatrium"]` and
+   `aws_iam_role_policy.rotate["studyatrium"]`, and change `aws_iam_role_policy.deploy` (the new deny on the
+   rotation role). Nothing else should change. The state bucket, the OIDC provider and the boundaries stay.
+
+2. **Create the GitHub environment** `rotation-APP`, limited to `main`, without a required reviewer (ADR 0002,
+   decision 3). The role's trust accepts only this environment of this repository. The branch policy is what
+   keeps other branches out of it. Run this as the repository owner:
+
+   ```sh
+   gh api -X PUT repos/lukislp/push-relay/environments/rotation-studyatrium --input - <<'JSON'
+   { "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true } }
+   JSON
+   gh api -X POST repos/lukislp/push-relay/environments/rotation-studyatrium/deployment-branch-policies \
+     -f name=main -f type=branch
+   ```
+
+3. **Set the environment variable** for the role. `rotation_role_arns` is a map; take the entry of the app:
+
+   ```sh
+   gh variable set AWS_ROTATION_ROLE_ARN --env rotation-studyatrium \
+     --body "$(cd infra/bootstrap && tofu output -json rotation_role_arns | jq -r '.studyatrium')"
+   ```
+
+   The Cloudflare variables and the API token of the same environment come with the workflow pull request
+   (ADR 0002, section 8). They are not needed for the role.
+
+4. **Alerts by e-mail** reach you only when the alarm topic exists, that is, when `ALARM_EMAIL` is set and both
+   subscriptions are confirmed (section 6). Without it the role's `sns:Publish` has no target, and only
+   GitHub's failure notification arrives.
+
+Two points are **not verified** and are settled by the first rotation run (ADR 0002, section 9):
+
+- whether `ssm:PutParameter` of a `SecureString` under the AWS-managed key `alias/aws/ssm` needs
+  `kms:Encrypt` in the role's own policy. If the first staging fails with an `AccessDenied` that names
+  `kms:Encrypt`, a follow-up pull request adds it, limited by `kms:ViaService` and
+  `kms:EncryptionContext:PARAMETER_ARN` to the three key paths;
+- whether the condition key `ssm:Overwrite` is evaluated as documented. The planner never overwrites, so a
+  failure here would not break a run. It only means the deny is weaker than described, and the no-overwrite
+  guarantee rests on the tool alone.
 ## What the deploy role can and cannot do
 
 The pipeline role is deliberately boxed in, so that a mistake or a stolen
@@ -587,6 +663,7 @@ workflow run cannot quietly remove the guards:
   remove or swap a boundary, and cannot attach managed policies at all.
 - It cannot create an access key, read the key parameters, decrypt through SSM,
   or create or switch a function URL to anything but `AWS_IAM`.
+- It cannot change a key rotation role (section 9), which is created by the bootstrap only.
 
 **What this does not stop, and cannot.** Whoever can deploy the relay's code
 can make that code read the keys: the functions are allowed to read them by

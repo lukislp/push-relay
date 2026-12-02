@@ -367,3 +367,271 @@ run "deploy_role_may_manage_only_prefixed_dashboards_and_alarm_topics" {
     error_message = "No Allow statement may use a wildcard action."
   }
 }
+
+run "no_rotation_role_without_rotation_apps" {
+  command = apply
+
+  assert {
+    condition     = length(aws_iam_role.rotate) == 0 && length(output.rotation_role_arns) == 0
+    error_message = "Without rotation_apps there must be no rotation role."
+  }
+  assert {
+    condition     = !anytrue([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Sid == "DenyChangingTheRotationRoles"])
+    error_message = "Without a rotation role the deploy policy must not carry the rotation deny."
+  }
+}
+
+run "rotation_role_trust_is_pinned_to_repository_id_owner_id_audience_and_environment" {
+  command = apply
+
+  variables {
+    rotation_apps = ["example-app"]
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_iam_role.rotate["example-app"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:example-owner@155678024/example-repo@1476774620:environment:rotation-example-app"
+      && jsondecode(aws_iam_role.rotate["example-app"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
+    )
+    error_message = "The rotation trust must pin the immutable subject (owner id, repository id, environment rotation-APP) and the audience."
+  }
+  assert {
+    condition     = toset(keys(jsondecode(aws_iam_role.rotate["example-app"].assume_role_policy).Statement[0].Condition)) == toset(["StringEquals"]) && toset(keys(jsondecode(aws_iam_role.rotate["example-app"].assume_role_policy).Statement[0].Condition.StringEquals)) == toset(["token.actions.githubusercontent.com:sub", "token.actions.githubusercontent.com:aud"])
+    error_message = "The rotation trust must hold exactly the subject and audience conditions, compared with StringEquals."
+  }
+  assert {
+    condition = (
+      length(jsondecode(aws_iam_role.rotate["example-app"].assume_role_policy).Statement) == 1
+      && jsondecode(aws_iam_role.rotate["example-app"].assume_role_policy).Statement[0].Action == "sts:AssumeRoleWithWebIdentity"
+      && jsondecode(aws_iam_role.rotate["example-app"].assume_role_policy).Statement[0].Principal.Federated == aws_iam_openid_connect_provider.github.arn
+    )
+    error_message = "The rotation role must be assumable only through web identity from the GitHub provider, by one statement."
+  }
+  assert {
+    condition     = alltrue([for k, v in jsondecode(aws_iam_role.rotate["example-app"].assume_role_policy).Statement[0].Condition.StringEquals : v != "" && !can(regex("\\*", v))])
+    error_message = "Rotation trust conditions must be exact values, no wildcard and no empty value."
+  }
+  assert {
+    condition     = aws_iam_role.rotate["example-app"].name == "push-relay-example-app-rotate"
+    error_message = "The role name is PREFIX-APP-rotate (ADR 0002, section 4.3)."
+  }
+}
+
+run "rotation_role_trust_differs_from_the_deploy_trust_and_per_app" {
+  command = apply
+
+  variables {
+    rotation_apps = ["app-one", "app-two"]
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_iam_role.rotate["app-one"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] != jsondecode(aws_iam_role.rotate["app-two"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"]
+      && jsondecode(aws_iam_role.rotate["app-one"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] != jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"]
+    )
+    error_message = "Each app has its own environment, and the deploy environment must not be able to assume a rotation role."
+  }
+  assert {
+    condition     = length(aws_iam_role.rotate) == 2 && toset(keys(output.rotation_role_arns)) == toset(["app-one", "app-two"])
+    error_message = "One rotation role and one output entry per app."
+  }
+}
+
+run "rotation_role_cannot_read_key_values" {
+  command = apply
+
+  variables {
+    rotation_apps = ["example-app"]
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      s.Effect == "Deny" && s.Resource == "*"
+      && toset(flatten([s.Action])) == toset(["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath", "ssm:GetParameterHistory", "kms:Decrypt"])
+    ])
+    error_message = "The rotation role must be explicitly denied every SSM read and kms:Decrypt, on every resource."
+  }
+  assert {
+    condition = !anytrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      s.Effect == "Allow" && anytrue([for a in flatten([s.Action]) : contains(["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath", "ssm:GetParameterHistory", "kms:Decrypt"], a) || a == "*" || endswith(a, ":*")])
+    ])
+    error_message = "No Allow of the rotation role may read a key, decrypt, or use a wildcard action."
+  }
+  assert {
+    condition = toset(flatten([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement : flatten([s.Action]) if s.Effect == "Allow" && startswith(s.Sid, "StageAndRetire")
+    ])) == toset(["ssm:PutParameter", "ssm:DeleteParameter", "ssm:AddTagsToResource"])
+    error_message = "Key parameters may be written, tagged and deleted, nothing else."
+  }
+}
+
+run "rotation_role_writes_only_the_three_relay_key_types_in_both_regions" {
+  command = apply
+
+  variables {
+    rotation_apps = ["example-app"]
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      s.Sid == "StageAndRetireRelayKeys" && toset(s.Resource) == toset([
+        "arn:aws:ssm:eu-central-1:123456789012:parameter/push-relay/example-app/ticket/*",
+        "arn:aws:ssm:eu-central-1:123456789012:parameter/push-relay/example-app/challenge/*",
+        "arn:aws:ssm:eu-central-1:123456789012:parameter/push-relay/example-app/device-ref/*",
+        "arn:aws:ssm:eu-west-1:123456789012:parameter/push-relay/example-app/ticket/*",
+        "arn:aws:ssm:eu-west-1:123456789012:parameter/push-relay/example-app/challenge/*",
+        "arn:aws:ssm:eu-west-1:123456789012:parameter/push-relay/example-app/device-ref/*",
+      ])
+    ])
+    error_message = "Writes must be limited to ticket, challenge and device-ref of the one app, in exactly the two regions."
+  }
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      s.Effect == "Deny" && s.Sid == "DenyOverwritingKeys" && s.Action == ["ssm:PutParameter"]
+      && s.Condition.Bool["ssm:Overwrite"] == "true" && length(s.Resource) == 6
+    ])
+    error_message = "Overwriting an existing key parameter must be denied on the key paths."
+  }
+}
+
+run "rotation_role_cannot_touch_the_apns_path" {
+  command = apply
+
+  variables {
+    rotation_apps = ["example-app"]
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      s.Effect == "Deny" && s.Action == ["ssm:*"] && s.Resource == "arn:aws:ssm:*:123456789012:parameter/push-relay/example-app/apns-*"
+    ])
+    error_message = "Every SSM action on apns-* parameters of the app, in every region, must be denied."
+  }
+  assert {
+    condition = !anytrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      s.Effect == "Allow" && anytrue([for r in flatten([s.Resource]) : can(regex("apns", r))])
+    ])
+    error_message = "No Allow may name an apns path."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      alltrue([for r in flatten([s.Resource]) : can(regex("/(ticket|challenge|device-ref)/\\*$", r))])
+      if s.Effect == "Allow" && startswith(s.Action[0], "ssm:") && s.Sid != "ListKeyMetadata"
+    ])
+    error_message = "Apart from the metadata listing, every SSM Allow must stay on the three relay key types."
+  }
+}
+
+run "rotation_role_manages_access_keys_of_the_edge_user_only" {
+  command = apply
+
+  variables {
+    rotation_apps = ["example-app"]
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      s.Effect == "Allow" && s.Sid == "EdgeUserKeysOnly"
+      && s.Resource == "arn:aws:iam::123456789012:user/push-relay-example-app-edge"
+      && toset(s.Action) == toset(["iam:ListAccessKeys", "iam:CreateAccessKey", "iam:UpdateAccessKey", "iam:DeleteAccessKey", "iam:GetAccessKeyLastUsed"])
+    ])
+    error_message = "Access key actions must be allowed on exactly the one edge user."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      s.Resource == "arn:aws:iam::123456789012:user/push-relay-example-app-edge"
+      if s.Effect == "Allow" && anytrue([for a in flatten([s.Action]) : startswith(a, "iam:")])
+    ])
+    error_message = "Every iam action must be limited to the edge user."
+  }
+  assert {
+    condition = !anytrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      s.Effect == "Allow" && anytrue([for a in flatten([s.Action]) : contains(["iam:CreateUser", "iam:PutUserPolicy", "iam:AttachUserPolicy", "iam:CreateRole", "iam:PassRole", "iam:UpdateAssumeRolePolicy"], a)])
+    ])
+    error_message = "The rotation role must not be able to change identities or policies."
+  }
+}
+
+run "rotation_role_other_permissions_are_the_adr_minimum" {
+  command = apply
+
+  variables {
+    rotation_apps = ["example-app"]
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      s.Sid == "Alert" && s.Action == ["sns:Publish"] && s.Resource == "arn:aws:sns:eu-central-1:123456789012:push-relay-example-app-alarms"
+    ])
+    error_message = "Alerts may be published to the one alarm topic of the app only."
+  }
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      s.Sid == "ReadFunctionUrls" && s.Action == ["lambda:GetFunctionUrlConfig"]
+      && toset(s.Resource) == toset(["arn:aws:lambda:eu-central-1:123456789012:function:push-relay-example-app-*", "arn:aws:lambda:eu-west-1:123456789012:function:push-relay-example-app-*"])
+    ])
+    error_message = "Only the function URL configuration of the app's functions may be read."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      alltrue([for r in flatten([s.Resource]) : r != "*"])
+      if s.Effect == "Allow" && s.Sid != "ListKeyMetadata"
+    ])
+    error_message = "Only the metadata listing (no resource-level support) may use the wildcard resource in an Allow."
+  }
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.rotate["example-app"].policy).Statement :
+      s.Sid == "ListKeyMetadata" && s.Action == ["ssm:DescribeParameters"]
+    ])
+    error_message = "The wildcard may carry only ssm:DescribeParameters, which returns names and metadata, never values."
+  }
+}
+
+run "deploy_role_cannot_modify_a_rotation_role" {
+  command = apply
+
+  variables {
+    rotation_apps = ["app-one", "app-two"]
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Deny"
+      && toset(flatten([s.Resource])) == toset(["arn:aws:iam::123456789012:role/push-relay-app-one-rotate", "arn:aws:iam::123456789012:role/push-relay-app-two-rotate"])
+      && alltrue([for a in ["iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:DeleteRole", "iam:TagRole", "iam:AttachRolePolicy", "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary"] : contains(flatten([s.Action]), a)])
+    ])
+    error_message = "The deploy role must be explicitly denied every IAM mutation of each rotation role."
+  }
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Deny" && contains(flatten([s.Action]), "iam:CreateAccessKey")
+    ])
+    error_message = "The deploy role must still be denied iam:CreateAccessKey."
+  }
+}
+
+run "rotation_apps_are_validated" {
+  command = plan
+
+  variables {
+    rotation_apps = ["Bad App"]
+  }
+
+  expect_failures = [var.rotation_apps]
+}

@@ -12,3 +12,7 @@ output "budget_name" {
   description = "Name of the budget, for the alert test."
   value       = module.baseline.budget_name
 }
+output "rotation_role_arns" {
+  description = "Set each as the environment variable AWS_ROTATION_ROLE_ARN of the GitHub environment rotation-APP."
+  value       = module.baseline.rotation_role_arns
+}
