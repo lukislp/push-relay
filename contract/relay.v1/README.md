@@ -70,15 +70,23 @@ bytes. Nobody re-serialises JSON before signing or hashing. A client signs the b
 
 ## 2. Keys
 
-The relay holds three key rings, one per purpose. A ring maps `kid` to a 32-byte key and names one `kid` as
-current. The current key issues; **every** key in the ring is accepted when verifying or opening, which is
-how a rotation overlaps. Rings of different purposes never mix.
+The relay holds three key rings, one per purpose. A ring maps `kid` to a 32-byte key. The key that issues is
+the highest `kid` in byte order among those whose activation time has come (below); **every** key in the
+ring is accepted when verifying or opening, which is how a rotation overlaps. Rings of different purposes
+never mix.
 
-| Ring | Algorithm | Used for | Rotation (ADR 0001, section 4) |
+A `kid` can carry its activation time. `YYYYMMDDHH-n` is active from that full UTC hour, and `YYYYMMDD-n` (the
+older form) from 00:00 UTC of that day. A `kid` that does not start with such a date is active at once. A
+relay loads a `kid` as soon as it exists but issues with it only from its activation time, so every
+instance can know a new key before any instance signs with it. A `kid` that starts with eight or ten digits
+and a `-` but is not a real UTC day or hour is invalid, and so is the whole key set that holds it. The
+syntax of a `kid` itself (1 to 16 characters of `A-Z a-z 0-9 _ -`) does not change.
+
+| Ring | Algorithm | Used for | Rotation (ADR 0001, section 4; ADR 0002, section 3.2) |
 | --- | --- | --- | --- |
-| ticket | AES-256-GCM | sealing tickets | current and previous key are accepted for one ticket lifetime |
-| challenge | HMAC-SHA-256 | authenticating challenges | overlap of ten minutes |
-| device reference | HMAC-SHA-256 | deriving `device_ref` | **not** with the ticket key: only on compromise; every reference then changes at the device's next renewal |
+| ticket | AES-256-GCM | sealing tickets | an old key is accepted for 97 days after its successor became active: a ticket lives 30 days and is renewable for 60 days after that, plus a margin of 7 days |
+| challenge | HMAC-SHA-256 | authenticating challenges | an old key is accepted for one day after its successor became active (a challenge lives five minutes) |
+| device reference | HMAC-SHA-256 | deriving `device_ref` | **not** with the ticket key: only on compromise; every reference then changes at the device's next renewal. Nothing is verified with it, so an old key is dropped one day after its successor became active |
 
 A server has an Ed25519 key. Its identity is `server_id = b64(SHA-256(public key))`. The public key is 32
 bytes, the raw RFC 8032 encoding. The server's private key never leaves the server. Rotating it is a new

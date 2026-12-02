@@ -207,14 +207,14 @@ func TestDeviceRefIsStablePerServerTokenAndKeyAndDiffersWhenAnyChanges(t *testin
 	ring := testRing(t, PurposeDeviceRef, 0x40)
 	otherRing := testRing(t, PurposeDeviceRef, 0x44)
 	sidA, sidB := testRegistration(1).ServerID, testRegistration(2).ServerID
-	a, err := DeviceRef(ring, PlatformIOS, sidA, testToken)
+	a, err := DeviceRef(ring, testNow, PlatformIOS, sidA, testToken)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _ := DeviceRef(ring, PlatformIOS, sidA, testToken)
-	otherToken, _ := DeviceRef(ring, PlatformIOS, sidA, DeviceToken(strings.Repeat("ab", 32)))
-	otherServer, _ := DeviceRef(ring, PlatformIOS, sidB, testToken)
-	otherKey, _ := DeviceRef(otherRing, PlatformIOS, sidA, testToken)
+	again, _ := DeviceRef(ring, testNow, PlatformIOS, sidA, testToken)
+	otherToken, _ := DeviceRef(ring, testNow, PlatformIOS, sidA, DeviceToken(strings.Repeat("ab", 32)))
+	otherServer, _ := DeviceRef(ring, testNow, PlatformIOS, sidB, testToken)
+	otherKey, _ := DeviceRef(otherRing, testNow, PlatformIOS, sidA, testToken)
 	if a != again || len(a) != 43 {
 		t.Errorf("not stable: %q %q", a, again)
 	}
@@ -223,13 +223,13 @@ func TestDeviceRefIsStablePerServerTokenAndKeyAndDiffersWhenAnyChanges(t *testin
 			t.Errorf("%s gives the same reference", name)
 		}
 	}
-	if _, err := DeviceRef(ring, PlatformIOS, sidA, "ABCD"); err == nil {
+	if _, err := DeviceRef(ring, testNow, PlatformIOS, sidA, "ABCD"); err == nil {
 		t.Error("a non-canonical token must be refused")
 	}
-	if _, err := DeviceRef(ring, PlatformIOS, "short", testToken); err == nil {
+	if _, err := DeviceRef(ring, testNow, PlatformIOS, "short", testToken); err == nil {
 		t.Error("an invalid server id must be refused")
 	}
-	if _, err := DeviceRef(ring, "other-platform", sidA, testToken); err == nil {
+	if _, err := DeviceRef(ring, testNow, "other-platform", sidA, testToken); err == nil {
 		t.Error("a platform without a token rule must be refused")
 	}
 }

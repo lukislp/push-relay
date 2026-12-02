@@ -24,7 +24,7 @@ Dependencies point inwards only:
 - **Relay** (`internal/relay`) is the application layer. Each use case is a small type with one
   method: `Challenge.Issue`, `Register.Run` (first registration and renewal), `Push.Run`,
   `AppInfo.Get`, `Health.Check`. It combines the domain with the ports, builds the key rings from
-  a `KeySource` (the highest kid in byte order signs, the cache refreshes on an interval and keeps
+  a `KeySource` (the highest kid in byte order whose activation time has come signs, the cache refreshes on an interval and keeps
   the last good ring when a refresh fails), selects the gateway and the verifier of a platform from
   a registry, and turns every outcome into a typed `core.Result`. It imports the standard library,
   the core and the ports, and it knows no app and no provider: whatever differs per app comes from

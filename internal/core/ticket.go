@@ -214,7 +214,7 @@ func SealTicket(ring *KeyRing, t Ticket, rnd io.Reader) (string, error) {
 	if err != nil {
 		return "", errors.New("core: cannot encode the ticket payload")
 	}
-	kid := ring.CurrentKID()
+	kid := ring.CurrentKID(t.IssuedAt) // the ticket is sealed when it is issued
 	key, _ := ring.key(kid)
 	gcm, err := newGCM(key)
 	if err != nil {
@@ -334,7 +334,7 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 // part of the input, two servers of one app get unrelated references for one
 // device. It is stable for one server, token and key, and changes when any does,
 // so a server must treat it as a value that can change at any renewal.
-func DeviceRef(ring *KeyRing, platform Platform, serverID string, token DeviceToken) (string, error) {
+func DeviceRef(ring *KeyRing, now time.Time, platform Platform, serverID string, token DeviceToken) (string, error) {
 	if err := ring.expect(PurposeDeviceRef); err != nil {
 		return "", err
 	}
@@ -344,7 +344,7 @@ func DeviceRef(ring *KeyRing, platform Platform, serverID string, token DeviceTo
 	if canon, ok := canonicalToken(platform, string(token)); !ok || canon != string(token) {
 		return "", errors.New("core: device reference needs a canonical token")
 	}
-	key, _ := ring.key(ring.CurrentKID())
+	key, _ := ring.key(ring.CurrentKID(now))
 	h := hmac.New(sha256.New, key)
 	h.Write([]byte(serverID))
 	h.Write([]byte{0})

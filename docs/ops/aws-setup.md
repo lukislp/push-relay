@@ -210,8 +210,10 @@ A key type that is not in this table has no reader. To add one, extend
 
 The `kid` is the last path element and is also what the relay puts into
 
-tickets and challenges. For keys the owner generates, use a sortable id
-`YYYYMMDD-n`. For the APNs key use the Apple key id. This naming is the
+tickets and challenges. For keys the owner generates, use `YYYYMMDDHH-n`: the UTC hour from
+which the key signs, and a counter. The relay loads the key as soon as it exists and signs with it only from
+that hour (ADR 0002, section 3.1). The older `YYYYMMDD-n` is active from 00:00 UTC of that day, and the first key set
+`20261130-1` is therefore already active. For the APNs key use the Apple key id. This naming is the
 convention the relay's `KeySource` adapter has to implement; see the PR notes
 for what the Go side must agree to.
 
@@ -222,7 +224,7 @@ and remove it. The value never appears on a command line, in an environment
 variable or in the shell history, and OpenTofu never reads it.
 
 ```sh
-APP=studyatrium; TYPE=ticket; KID=20261201-1
+APP=studyatrium; TYPE=ticket; KID=2026120912-1   # active from 12:00 UTC on 2026-12-09
 ( umask 077
   f="$(mktemp)"
   openssl rand -base64 32 | tr -d '\n' > "$f"
@@ -268,26 +270,29 @@ The query selects metadata only, and `--with-decryption` is not set, so no value
 ### Rotation with an overlap
 
 The relay accepts **every** `kid` it finds under a key type, and signs with the
-highest one. [ADR 0002](../adr/0002-automated-key-rotation.md) automates this
+highest one whose activation hour has come. [ADR 0002](../adr/0002-automated-key-rotation.md) automates this
 rotation and sets the windows below. Until then, to rotate by hand:
 
-1. Create the new key under a new `kid` in both regions (commands above). The
-   old parameter stays.
-2. The relay starts signing with the highest `kid` at each function's next key
-   refresh (at most ten minutes, or the next cold start). Every older `kid` is
-   still accepted for as long as its parameter exists. The two regions and the
-   individual functions do not switch at the same moment (ADR 0002, section
-   1.3). Write both regions straight after each other, and rotate the ticket key
-   in a quiet hour.
-3. After the overlap, delete the old parameter in both regions:
-   - ticket key: **97 days** after the new key started signing. A ticket is
+1. Create the new key under a new `kid` in both regions (commands above). Put
+   the activation hour in the `kid` (`YYYYMMDDHH-n`), at least three days ahead
+   (at least one hour for a manual rotation). The old parameter stays.
+2. Every function loads the new `kid` at its next key refresh (at most ten
+   minutes, or the next cold start) and accepts it at once, but signs with it
+   only from its activation hour. Every older `kid` is still accepted for as
+   long as its parameter exists. Because activation is a point in time and not
+   a write, the two regions and all functions switch together (ADR 0002,
+   section 3). Write both regions before the activation hour, and never reuse a
+   `kid`: a second value under one `kid` would split the regions.
+3. After the overlap, counted from the **activation hour of the new key**,
+   delete the old parameter in both regions:
+   - ticket key: **97 days** after the new key became active. A ticket is
      valid for 30 days and can still be renewed for 60 days after it expires,
      and 7 days are margin (ADR 0002, section 3.2). Deleting it sooner makes
      those renewals fail with `ticket_invalid`.
    - device reference key: one day. It is rotated only on demand, for example
      after a compromise (ADR 0002, decision 1), and an old key is never used
      to verify anything;
-   - challenge key: ten minutes;
+   - challenge key: one day;
    - APNs key: after the new Apple key works in both regions, revoke the old one
      in the developer portal, then delete the parameter.
 

@@ -234,7 +234,7 @@ func TestEveryErrorOfTheCoreIsConstantText(t *testing.T) {
 	errs = append(errs, e)
 	_, e = ParseRegistration(exampleProfile(t), []byte(`{"app":"`+secretInput+`"}`))
 	errs = append(errs, e)
-	_, e = NewKeyRing(PurposeTicket, secretInput, map[string][]byte{secretInput: nil})
+	_, e = NewKeyRing(PurposeTicket, map[string][]byte{secretInput: nil})
 	errs = append(errs, e)
 	for _, err := range errs {
 		if err == nil {
@@ -284,8 +284,8 @@ func TestDeviceRefDiffersPerReferenceKeyAndRevealsNoToken(t *testing.T) {
 	a := testRing(t, PurposeDeviceRef, 0x40)
 	b := testRing(t, PurposeDeviceRef, 0x41)
 	sid := testRegistration(1).ServerID
-	refA, _ := DeviceRef(a, PlatformIOS, sid, testToken)
-	refB, _ := DeviceRef(b, PlatformIOS, sid, testToken)
+	refA, _ := DeviceRef(a, testNow, PlatformIOS, sid, testToken)
+	refB, _ := DeviceRef(b, testNow, PlatformIOS, sid, testToken)
 	if refA == refB {
 		t.Error("the same token under two keys must give two references")
 	}
@@ -303,7 +303,7 @@ func TestDeviceRefOfTwoTokensDoNotCollide(t *testing.T) {
 	seen := map[string]string{}
 	for i := 0; i < 200; i++ {
 		tok := DeviceToken(fmt.Sprintf("%064x", i))
-		ref, err := DeviceRef(ring, PlatformIOS, testRegistration(1).ServerID, tok)
+		ref, err := DeviceRef(ring, testNow, PlatformIOS, testRegistration(1).ServerID, tok)
 		if err != nil {
 			t.Fatal(err)
 		}

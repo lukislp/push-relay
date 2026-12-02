@@ -88,8 +88,8 @@ func TestChallengeOfAnotherRingDoesNotVerify(t *testing.T) {
 }
 
 func TestChallengeSignedWithThePreviousKeyStillVerifiesDuringRotation(t *testing.T) {
-	old, _ := NewKeyRing(PurposeChallenge, "k0", map[string][]byte{"k0": testKey(0x21)})
-	rotated, err := NewKeyRing(PurposeChallenge, "k1", map[string][]byte{"k0": testKey(0x21), "k1": testKey(0x20)})
+	old, _ := NewKeyRing(PurposeChallenge, map[string][]byte{"k0": testKey(0x21)})
+	rotated, err := NewKeyRing(PurposeChallenge, map[string][]byte{"k0": testKey(0x21), "k1": testKey(0x20)})
 	if err != nil {
 		t.Fatal(err)
 	}

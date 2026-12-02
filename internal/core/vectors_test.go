@@ -70,7 +70,7 @@ func (k keysVector) ring(t testing.TB, name string, purpose Purpose) *KeyRing {
 	for kid, h := range rv.KeysHex {
 		keys[kid] = mustHex(t, h)
 	}
-	r, err := NewKeyRing(purpose, rv.Current, keys)
+	r, err := NewKeyRing(purpose, keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestVectorsTicket(t *testing.T) {
 	}
 	loadVectors(t, "ticket.json", &doc)
 	for _, c := range doc.Seal {
-		if c.KID != ring.CurrentKID() {
+		if c.KID != ring.CurrentKID(testNow) {
 			t.Fatalf("%s: seal vectors use the current key", c.Name)
 		}
 		got, err := SealTicket(ring, c.Ticket.ticket(t), bytes.NewReader(mustHex(t, c.NonceHex)))
@@ -299,11 +299,11 @@ func TestVectorsDeviceRef(t *testing.T) {
 	loadVectors(t, "device_ref.json", &doc)
 	seen := map[string]bool{}
 	for _, c := range doc.Cases {
-		ring, err := NewKeyRing(PurposeDeviceRef, "k1", map[string][]byte{"k1": mustHex(t, c.KeyHex)})
+		ring, err := NewKeyRing(PurposeDeviceRef, map[string][]byte{"k1": mustHex(t, c.KeyHex)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := DeviceRef(ring, PlatformIOS, c.ServerID, DeviceToken(c.Token))
+		got, err := DeviceRef(ring, testNow, PlatformIOS, c.ServerID, DeviceToken(c.Token))
 		if err != nil || got != c.DeviceRef {
 			t.Errorf("%s: got %q, %v; want %q", c.Name, got, err, c.DeviceRef)
 		}
