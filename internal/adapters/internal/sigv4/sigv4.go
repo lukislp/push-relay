@@ -3,8 +3,9 @@
 // chunked payload). It is pure: it reads no clock, no environment and no
 // network, and it writes nothing.
 //
-// It is deliberately small and lives below the adapter that needs it, so no
-// other package can depend on it. It is not suitable for Amazon S3, whose
+// It is deliberately small and lives below internal/adapters, so only the
+// adapters can depend on it: the relay's key source (ssmkeys) and the rotation
+// tool's adapter (awsrotate). It is not suitable for Amazon S3, whose
 // canonical path is encoded once instead of twice.
 //
 // Reference: "Create a signed AWS API request",

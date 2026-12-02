@@ -90,7 +90,8 @@ regional endpoint. There is no proxy support at all: the transport has no `Proxy
 `MaxPages` requests and `MaxParameters` parameters; a page may be empty and still carry a token
 (the API reference says a page holds "between zero and `MaxResults`" items).
 
-The signer is `internal/adapters/ssmkeys/internal/sigv4` (importable only from this package tree),
+The signer is `internal/adapters/internal/sigv4` (importable only by the adapters; the rotation
+tool's AWS adapter `awsrotate` shares it),
 a pure function set; its tests use AWS's published vectors and the vectors of the TypeScript signer
 in `edge/`.
 

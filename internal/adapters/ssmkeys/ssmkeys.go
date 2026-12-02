@@ -39,7 +39,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lukislp/push-relay/internal/adapters/ssmkeys/internal/sigv4"
+	"github.com/lukislp/push-relay/internal/adapters/internal/sigv4"
 )
 
 const (
