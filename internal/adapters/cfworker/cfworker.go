@@ -204,6 +204,11 @@ func (w *Worker) do(ctx context.Context, op, method, path string, body []byte) (
 	return resp.StatusCode, env, nil
 }
 
+// RenewHint tells a person how to replace the API token (ADR 0002, decision 5). It is
+// provider text, so it lives here and reaches the planner as part of the token state.
+const RenewHint = "Create a new Cloudflare API token (scope: Account, Workers Scripts, Edit; one account; 12 months) " +
+	"and set it with: gh secret set CLOUDFLARE_API_TOKEN --env rotation-<app>"
+
 // Token checks the API token with /user/tokens/verify.
 func (w *Worker) Token(ctx context.Context) (rotation.TokenState, error) {
 	_, env, err := w.do(ctx, "verify token", http.MethodGet, "/user/tokens/verify", nil)
@@ -217,7 +222,7 @@ func (w *Worker) Token(ctx context.Context) (rotation.TokenState, error) {
 	if err := json.Unmarshal(env.Result, &res); err != nil {
 		return rotation.TokenState{}, &Error{Op: "verify token", Detail: "the result is not the expected JSON"}
 	}
-	state := rotation.TokenState{Checked: true, Active: res.Status == "active"}
+	state := rotation.TokenState{Checked: true, Active: res.Status == "active", RenewHint: RenewHint}
 	if res.ExpiresOn != "" {
 		at, err := time.Parse(time.RFC3339, res.ExpiresOn)
 		if err != nil {

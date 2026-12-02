@@ -52,6 +52,10 @@ type TokenState struct {
 	Active bool
 	// Expires is its end date; zero when it has none.
 	Expires time.Time
+	// RenewHint says how a person replaces the token. The adapter that checked it
+	// supplies it (it names the provider and the command); the planner only repeats it
+	// in the alert.
+	RenewHint string
 }
 
 // SecretState says which credential secrets the edge holds (names only).
@@ -282,19 +286,22 @@ func tokenFindings(t TokenState, now time.Time, p Policy) []Finding {
 	case t.Expires.IsZero():
 		return nil
 	case !t.Expires.After(now):
-		return []Finding{alert("edge: the API token expired at %s and the rotation cannot run. %s", stamp(t.Expires), newTokenHint)}
+		return []Finding{alert("edge: the API token expired at %s and the rotation cannot run.%s", stamp(t.Expires), renewHint(t))}
 	case !t.Expires.After(now.Add(p.TokenAlert)):
-		return []Finding{alert("edge: the API token expires at %s and the rotation stops working then. %s", stamp(t.Expires), newTokenHint)}
+		return []Finding{alert("edge: the API token expires at %s and the rotation stops working then.%s", stamp(t.Expires), renewHint(t))}
 	case !t.Expires.After(now.Add(p.TokenWarning)):
 		return []Finding{warn("edge: the API token expires at %s; create a new one", stamp(t.Expires))}
 	}
 	return nil
 }
 
-// newTokenHint tells a person how to replace the Cloudflare API token (ADR 0002,
-// decision 5).
-const newTokenHint = "Create a new Cloudflare API token (scope: Account, Workers Scripts, Edit; one account; 12 months) " +
-	"and set it with: gh secret set CLOUDFLARE_API_TOKEN --env rotation-<app>"
+// renewHint is the adapter's text on replacing the token, ready to follow a sentence.
+func renewHint(t TokenState) string {
+	if t.RenewHint == "" {
+		return " Create a new token and replace the old one."
+	}
+	return " " + t.RenewHint
+}
 
 func days(d time.Duration) string {
 	if d < 2*day {

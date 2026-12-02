@@ -528,7 +528,7 @@ func TestTokenExpiringSoonStillRotatesThenFails(t *testing.T) {
 	if len(w.keys) != 2 || w.versions[w.current] == old || !w.edgeWorks() {
 		t.Fatalf("the rotation did not run: keys=%d\n%s", len(w.keys), rec.text())
 	}
-	if !strings.Contains(rec.text(), "gh secret set CLOUDFLARE_API_TOKEN") {
+	if !strings.Contains(rec.text(), "set-the-token") {
 		t.Errorf("the alert does not say how to replace the token:\n%s", rec.text())
 	}
 }

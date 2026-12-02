@@ -226,7 +226,9 @@ alert starts 14 days before the end, so the failure mail reaches a person while 
 
 In the planner the end-date alert is an ordinary `Alert` finding. What holds the edge is the pure
 check `tokenUsable` (active and not past its end), not the severity, so the rotation and the alert are
-independent. The windows are `Policy.TokenWarning` (30 days) and `Policy.TokenAlert` (14 days);
+independent. The provider-specific replacement instruction (token scope, the `gh secret set` command) is
+text of the `cfworker` adapter: it arrives as `TokenState.RenewHint` and the planner only repeats it, so
+`internal/rotation` names no provider. The windows are `Policy.TokenWarning` (30 days) and `Policy.TokenAlert` (14 days);
 `Validate` requires `TokenAlert` to be positive and shorter than `TokenWarning`.
 
 ## Proposals (choices this PR made where the ADR leaves room)

@@ -335,7 +335,7 @@ func (w *world) CurrentVersion(context.Context) (string, error) {
 }
 
 func (w *world) Token(context.Context) (rotation.TokenState, error) {
-	return rotation.TokenState{Checked: true, Active: !w.tokenInactive, Expires: w.tokenExpires}, nil
+	return rotation.TokenState{Checked: true, Active: !w.tokenInactive, Expires: w.tokenExpires, RenewHint: "replace it: set-the-token"}, nil
 }
 
 func (w *world) Secrets(context.Context) (rotation.SecretState, error) {
