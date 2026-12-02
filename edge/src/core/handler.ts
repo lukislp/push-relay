@@ -115,30 +115,38 @@ export function createHandler(config: AppConfig, deps: Deps): (request: Request)
   }
 
   async function health(): Promise<Response> {
-    const checks = await Promise.all(
-      config.regions.map(async (region) => {
-        const result = await deps.upstream.send({
-          region: region.name,
-          origin: region.registerOrigin,
-          path: "/healthz",
-          method: "GET",
-          headers: new Headers(),
-          body: null,
-          timeoutMs: config.upstreamTimeoutMs,
-        });
-        return [region.name, result.kind === "response" && result.status >= 200 && result.status < 300] as const;
-      }),
-    );
+    const [credential, checks] = await Promise.all([
+      deps.credentialFingerprint(),
+      Promise.all(
+        config.regions.map(async (region) => {
+          const result = await deps.upstream.send({
+            region: region.name,
+            origin: region.registerOrigin,
+            path: "/healthz",
+            method: "GET",
+            headers: new Headers(),
+            body: null,
+            timeoutMs: config.upstreamTimeoutMs,
+          });
+          return [region.name, result.kind === "response" && result.status >= 200 && result.status < 300] as const;
+        }),
+      ),
+    ]);
     const regions: Record<string, "ok" | "unavailable"> = {};
     for (const [name, ok] of checks) {
       regions[name] = ok ? "ok" : "unavailable";
     }
     const primaryOk = checks[0]?.[1] === true;
     const allOk = checks.every(([, ok]) => ok);
-    return new Response(JSON.stringify({ status: allOk ? "ok" : primaryOk ? "degraded" : "down", regions }), {
-      status: primaryOk ? 200 : 503,
-      headers: { "content-type": "application/json", "cache-control": "no-store" },
-    });
+    // `credential` is the public fingerprint of the access key in use (ADR 0002 section 4.1), so the
+    // key rotation can see which key the worker signs with. It carries no secret.
+    return new Response(
+      JSON.stringify({ status: allOk ? "ok" : primaryOk ? "degraded" : "down", credential, regions }),
+      {
+        status: primaryOk ? 200 : 503,
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      },
+    );
   }
 
   async function guardedPush(

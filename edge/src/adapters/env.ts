@@ -1,6 +1,8 @@
 import { ConfigError, parseConfig } from "../core/config.js";
-import type { KeyHasher, Limiters, RateLimiter } from "../core/ports.js";
+import { selectCredentials } from "../core/credentials.js";
+import type { CredentialFingerprint, KeyHasher, Limiters, RateLimiter } from "../core/ports.js";
 import type { AppConfig } from "../core/types.js";
+import { createCredentialFingerprint } from "./fingerprint.js";
 import { createKeyHasher, MIN_SECRET_LENGTH } from "./keyed-hash.js";
 import type { Credentials } from "./sigv4.js";
 
@@ -8,9 +10,15 @@ import type { Credentials } from "./sigv4.js";
 export interface Env {
   /** Per-app configuration (wrangler var). See docs/ops/cloudflare-setup.md. */
   APP_CONFIG: unknown;
-  /** Secrets of the signing credential. */
-  AWS_ACCESS_KEY_ID: string;
-  AWS_SECRET_ACCESS_KEY: string;
+  /**
+   * The signing credential in one secret: JSON `{"access_key_id": "...", "secret_access_key": "..."}`.
+   * Wins over the three legacy secrets below, which are read only while this one is absent
+   * (ADR 0002 section 4.1).
+   */
+  AWS_CREDENTIALS?: string;
+  /** Legacy signing credential, kept as a fallback until the combined secret is deployed. */
+  AWS_ACCESS_KEY_ID?: string;
+  AWS_SECRET_ACCESS_KEY?: string;
   AWS_SESSION_TOKEN?: string;
   /** Secret of the keyed hash behind every rate limit key (docs/ops/cloudflare-setup.md section 4). */
   RATE_LIMIT_KEY_SECRET: string;
@@ -25,10 +33,9 @@ export interface Runtime {
   config: AppConfig;
   limiters: Limiters;
   credentials: Credentials;
+  credentialFingerprint: CredentialFingerprint;
   keyHasher: KeyHasher;
 }
-
-const ACCESS_KEY_ID = /^[A-Z0-9]{16,128}$/;
 
 function isLimiter(value: unknown): value is RateLimiter {
   return typeof value === "object" && value !== null && typeof (value as RateLimiter).limit === "function";
@@ -44,14 +51,14 @@ export function loadRuntime(env: Env): Runtime {
     problems.push(error instanceof Error ? error.message : "APP_CONFIG is invalid");
   }
 
-  if (typeof env.AWS_ACCESS_KEY_ID !== "string" || !ACCESS_KEY_ID.test(env.AWS_ACCESS_KEY_ID)) {
-    problems.push("secret AWS_ACCESS_KEY_ID is missing or malformed");
-  }
-  if (typeof env.AWS_SECRET_ACCESS_KEY !== "string" || env.AWS_SECRET_ACCESS_KEY.length < 16) {
-    problems.push("secret AWS_SECRET_ACCESS_KEY is missing or malformed");
-  }
-  if (env.AWS_SESSION_TOKEN !== undefined && (typeof env.AWS_SESSION_TOKEN !== "string" || env.AWS_SESSION_TOKEN === "")) {
-    problems.push("secret AWS_SESSION_TOKEN must be a non-empty string when set");
+  const selection = selectCredentials({
+    combined: env.AWS_CREDENTIALS,
+    accessKeyId: env.AWS_ACCESS_KEY_ID,
+    secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+    sessionToken: env.AWS_SESSION_TOKEN,
+  });
+  if (!selection.ok) {
+    problems.push(...selection.problems);
   }
   if (typeof env.RATE_LIMIT_KEY_SECRET !== "string" || env.RATE_LIMIT_KEY_SECRET.length < MIN_SECRET_LENGTH) {
     problems.push(`secret RATE_LIMIT_KEY_SECRET is missing or shorter than ${String(MIN_SECRET_LENGTH)} characters`);
@@ -61,18 +68,15 @@ export function loadRuntime(env: Env): Runtime {
       problems.push(`rate limiting binding ${name} is missing`);
     }
   }
-  if (problems.length > 0 || config === undefined) {
+  if (problems.length > 0 || config === undefined || !selection.ok) {
     throw new ConfigError(problems);
   }
 
-  const credentials: Credentials = {
-    accessKeyId: env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
-    ...(env.AWS_SESSION_TOKEN === undefined ? {} : { sessionToken: env.AWS_SESSION_TOKEN }),
-  };
+  const credentials: Credentials = selection.credentials;
   return {
     config,
     credentials,
+    credentialFingerprint: createCredentialFingerprint(credentials.accessKeyId),
     keyHasher: createKeyHasher(env.RATE_LIMIT_KEY_SECRET),
     limiters: {
       ip: env.RL_IP,

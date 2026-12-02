@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createHandler } from "../src/core/handler.js";
 import { URGENCIES } from "../src/core/types.js";
-import { APP, HOST, generateTestKey, get, jsonResult, paddedEnvelopeBytes, post, pushRequest, rig, testHasher } from "./helpers.js";
+import { APP, HOST, generateTestKey, get, jsonResult, paddedEnvelopeBytes, post, pushRequest, rig, testFingerprint, testHasher } from "./helpers.js";
 import type { TestKey } from "./helpers.js";
 
 async function body(response: Response): Promise<Record<string, unknown>> {
@@ -31,6 +31,7 @@ describe("per-IP limit", () => {
     const handle = createHandler(r.config, {
       limiters: r.limiters,
       keyHasher: { hash: () => Promise.reject(new Error("no key")) },
+      credentialFingerprint: testFingerprint,
       upstream: r.upstream,
       clientAddress: () => "198.51.100.9",
     });
@@ -437,6 +438,7 @@ describe("routing to the relay functions", () => {
     expect(response.status).toBe(200);
     expect(await body(response)).toEqual({
       status: "degraded",
+      credential: "tU2Px6jm",
       regions: { "eu-central-1": "ok", "eu-west-1": "unavailable" },
     });
   });
