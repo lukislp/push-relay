@@ -8,8 +8,11 @@ What the Worker is and is not: a public entry in front of the relay. It limits t
 envelope signature (and the strict structure the signature is read from, section 9) so that limits
 cannot be abused, signs the call to the relay's function URL and
 fails over between the two regions. It is never trusted for authorisation: the relay verifies
-everything again. It stores nothing (no KV, Durable Object, D1, R2, Analytics Engine, Queue) and
-writes no log.
+everything again. Its code stores nothing (no KV, Durable Object, D1, R2, Analytics Engine, Queue)
+and writes no log, and its configuration switches Workers Logs, Logpush and tail consumers off.
+Cloudflare itself keeps two things the code cannot prevent: the counters of the Rate Limiting
+binding (keyed by a keyed hash, section 4) and, for requests the WAF rule of section 3 blocks,
+security events with the client IP (section 7).
 
 ## 0. What you need
 
@@ -46,7 +49,9 @@ Change these fields and nothing else:
 | `ratelimits[*].simple` | `limit` per `period` per Cloudflare location. The per-server limits carry the numbers of the app's profile (`limits` in `profiles/<app>.json`). **The per-IP limit is checked first, for every request, a signed push included**, and a server sends all its pushes from one address: set `RL_IP` clearly above the sum of the per-server limits, or it becomes the real limit of a server (for the first app: 600 a minute per IP, 60 `normal` and 300 `time_sensitive` per server). |
 | `routes` | Add `"routes": [{ "pattern": "push.example.test/*", "zone_name": "example.test" }]`. |
 
-`workers_dev` stays `false` and `observability.enabled` stays `false`.
+`workers_dev` and `preview_urls` stay `false`, `observability` stays exactly `{ "enabled": false }`,
+`logpush` stays `false` and no `tail_consumers` is added (Cloudflare turns observability on by default
+for new Workers, so the template says it outright). Section 7 has the command that checks your copy.
 
 Check the file bundles without uploading anything:
 
@@ -101,14 +106,35 @@ inside the Worker counts per app and per verified server and answers with the re
 
 ## 4. Secrets without shell history
 
-The worker needs `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` only if
-you use temporary credentials). Never put a value on a command line or in a pipe from `echo`: both
+The worker needs `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` only if
+you use temporary credentials) and `RATE_LIMIT_KEY_SECRET`. Never put a value on a command line or in a pipe from `echo`: both
 land in shell history or process lists.
 
 ```
 pnpm exec wrangler secret put AWS_ACCESS_KEY_ID -c wrangler.<app>.json
 pnpm exec wrangler secret put AWS_SECRET_ACCESS_KEY -c wrangler.<app>.json
+pnpm exec wrangler secret put RATE_LIMIT_KEY_SECRET -c wrangler.<app>.json
 ```
+
+**`RATE_LIMIT_KEY_SECRET`** is the key of the hash behind every key the Worker gives the Rate
+Limiting binding. Cloudflare documents that the key "can be any string" and advises against raw IP
+addresses, and the binding's counters live at Cloudflare for a time it does not state. So the Worker
+never hands over an address or a server id: the key is `HMAC-SHA-256(secret, domain NUL parts)`,
+truncated to 128 bits (22 characters), where the domain is `ip` or `server`. Cloudflare sees only
+those opaque keys.
+
+- Generate a random value of at least 32 characters in your password manager (for example 32 random
+  bytes as base64), and paste it at the prompt. One secret per app; do not reuse another secret.
+- **Missing or shorter than 32 characters: the Worker fails closed.** Like a missing AWS secret, it is
+  a deployment error: the first request of the isolate throws a `ConfigError` that names
+  `RATE_LIMIT_KEY_SECRET`, and no request is served or forwarded. Nothing falls back to raw keys.
+- **Rotating it only resets the counters.** Every key changes, so each IP and each server starts from
+  an empty bucket for one window (10 or 60 seconds). No ticket, signature or stored state depends on
+  it. Run `wrangler secret put RATE_LIMIT_KEY_SECRET` again to rotate; it is live with the next
+  deployment version.
+- **Deploy order for the first time:** set the secret first (`wrangler secret put` on an existing
+  Worker creates a new version with it), then deploy the new code. Deploying the new code without the
+  secret makes the Worker fail closed until you set it.
 
 Wrangler prompts for the value and does not echo it. Copy it from the password manager and paste at
 the prompt. Do not use `wrangler secret bulk` with a file unless the file lives on a memory-backed
@@ -152,8 +178,21 @@ until the secret is set.
 ## 7. Turning logs off, and checking it
 
 The configuration sets `observability.enabled` to `false` and `logpush` to `false` and declares no
-tail consumer. The code never calls `console`. Two tests in the repository pin this (the parsed
-configuration and a console spy), but the dashboard has the last word:
+tail consumer. The code never calls `console`. Tests in the repository pin this for the committed
+template (the parsed configuration and a console spy), but the **deployed** file
+`edge/wrangler.<app>.json` is gitignored, so no test sees it. Check it with the same function the
+tests use, after every edit and before every deploy:
+
+```
+cd edge
+pnpm run check:logs wrangler.<app>.json
+```
+
+It prints `OK` or one `FAIL` line per problem and exits non-zero on a problem. It fails when
+`observability` is missing or not exactly `{ "enabled": false }`, when `logpush` is not `false`,
+when `tail_consumers` exists, when `workers_dev` or `preview_urls` is not `false`, or when an `env`
+section switches one of these back on. The file must be plain JSON, as the template is. The dashboard
+still has the last word:
 
 - Workers & Pages, the Worker, Observability: Workers Logs shows as disabled.
 - Account Home, Analytics & Logs, Logpush: no job for this Worker.
@@ -164,9 +203,19 @@ configuration and a console spy), but the dashboard has the last word:
   configuration can switch the setting back on.
 
 `wrangler tail` streams exceptions live while you run it and stores nothing; use it only while
-debugging. Cloudflare keeps its own edge analytics (request counts, status codes) that cannot be
-switched off; the privacy text names Cloudflare as a recipient and promises nothing about what
-Cloudflare keeps.
+debugging. What Cloudflare keeps that this configuration cannot switch off:
+
+- Edge analytics (request counts, status codes).
+- The counters of the Rate Limiting binding, keyed by the keyed hash of section 4, per location, for
+  a time Cloudflare does not state.
+- **Security Events of the WAF rate limiting rule (section 3):** for a request the rule blocks,
+  Cloudflare records the client IP, path, user agent and country, kept up to 31 days (the
+  documented figure, which includes the Free plan). Decision of 2026-12-02: the rule is kept, and
+  the privacy text names it openly. Without the rule these events would not exist; the cost is the
+  flood protection that runs before the Worker.
+
+The privacy text names Cloudflare as a recipient and promises nothing about what Cloudflare keeps
+beyond this list (see `docs/privacy-claims.md`).
 
 ## 8. Alerting on the daily request count
 

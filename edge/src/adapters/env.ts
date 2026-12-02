@@ -1,6 +1,7 @@
 import { ConfigError, parseConfig } from "../core/config.js";
-import type { Limiters, RateLimiter } from "../core/ports.js";
+import type { KeyHasher, Limiters, RateLimiter } from "../core/ports.js";
 import type { AppConfig } from "../core/types.js";
+import { createKeyHasher, MIN_SECRET_LENGTH } from "./keyed-hash.js";
 import type { Credentials } from "./sigv4.js";
 
 /** The bindings of one deployed worker. Everything per app arrives through this object. */
@@ -11,6 +12,8 @@ export interface Env {
   AWS_ACCESS_KEY_ID: string;
   AWS_SECRET_ACCESS_KEY: string;
   AWS_SESSION_TOKEN?: string;
+  /** Secret of the keyed hash behind every rate limit key (docs/ops/cloudflare-setup.md section 4). */
+  RATE_LIMIT_KEY_SECRET: string;
   /** Rate limiting bindings; their counts and windows are set in the wrangler configuration. */
   RL_IP: RateLimiter;
   RL_SERVER_NORMAL: RateLimiter;
@@ -22,6 +25,7 @@ export interface Runtime {
   config: AppConfig;
   limiters: Limiters;
   credentials: Credentials;
+  keyHasher: KeyHasher;
 }
 
 const ACCESS_KEY_ID = /^[A-Z0-9]{16,128}$/;
@@ -49,6 +53,9 @@ export function loadRuntime(env: Env): Runtime {
   if (env.AWS_SESSION_TOKEN !== undefined && (typeof env.AWS_SESSION_TOKEN !== "string" || env.AWS_SESSION_TOKEN === "")) {
     problems.push("secret AWS_SESSION_TOKEN must be a non-empty string when set");
   }
+  if (typeof env.RATE_LIMIT_KEY_SECRET !== "string" || env.RATE_LIMIT_KEY_SECRET.length < MIN_SECRET_LENGTH) {
+    problems.push(`secret RATE_LIMIT_KEY_SECRET is missing or shorter than ${String(MIN_SECRET_LENGTH)} characters`);
+  }
   for (const name of ["RL_IP", "RL_SERVER_NORMAL", "RL_SERVER_TIME_SENSITIVE", "RL_SERVER_CRITICAL"] as const) {
     if (!isLimiter(env[name])) {
       problems.push(`rate limiting binding ${name} is missing`);
@@ -66,6 +73,7 @@ export function loadRuntime(env: Env): Runtime {
   return {
     config,
     credentials,
+    keyHasher: createKeyHasher(env.RATE_LIMIT_KEY_SECRET),
     limiters: {
       ip: env.RL_IP,
       server: {

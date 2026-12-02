@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
+    "check:logs": "node check/log-settings-cli.mjs",
     "build:dry": "wrangler deploy --dry-run --outdir dist"
   },
   "devDependencies": {
@@ -27,6 +28,7 @@
   "pnpm": {
     "onlyBuiltDependencies": ["esbuild", "workerd"],
     "overrides": {
+      "ws@>=8.0.0 <8.23.0": "8.23.0",
       "wrangler": "4.169.1"
     }
   }

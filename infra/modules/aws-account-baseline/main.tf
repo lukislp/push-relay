@@ -5,8 +5,11 @@
 locals {
   oidc_host = "token.actions.githubusercontent.com"
 
+  # GitHub's immutable subject prefix: owner and repository with their numeric ids.
+  repo_subject_prefix = "repo:${var.github_owner}@${var.github_owner_id}/${var.github_repository}@${var.github_repository_id}"
+
   # The one subject that may assume the deploy role.
-  deploy_subject = "repo:${var.github_owner}@${var.github_owner_id}/${var.github_repository}@${var.github_repository_id}:environment:${var.github_environment}"
+  deploy_subject = "${local.repo_subject_prefix}:environment:${var.github_environment}"
 
   # Official Lambda Web Adapter layer account. The deploy role may only read
   # layer versions of this publisher.
@@ -133,7 +136,7 @@ resource "aws_iam_role_policy" "deploy" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid      = "StateBucketList"
         Effect   = "Allow"
@@ -344,7 +347,135 @@ resource "aws_iam_role_policy" "deploy" {
         Condition = {
           StringNotEquals = { "lambda:FunctionUrlAuthType" = "AWS_IAM" }
         }
-    }, ]
+    }, ], local.deny_changing_rotation_roles)
+  })
+}
+
+# Rotation roles (ADR 0002, section 4.3): one per app, created here because the deploy role cannot
+# create a role that may touch access keys. Each one rotates the Worker's access key and stages and
+# retires relay keys for exactly one app, and can never read a key.
+locals {
+  rotation_key_types = ["ticket", "challenge", "device-ref"]
+
+  rotation_role_names = { for app in var.rotation_apps : app => "${var.name_prefix}-${app}-rotate" }
+  rotation_role_arns  = { for app, name in local.rotation_role_names : app => "arn:aws:iam::${var.account_id}:role/${name}" }
+
+  # The deploy role matches role/PREFIX-* and could otherwise rewrite a rotation role's trust or policy.
+  deny_changing_rotation_roles = length(var.rotation_apps) == 0 ? [] : [{
+    Sid    = "DenyChangingTheRotationRoles"
+    Effect = "Deny"
+    Action = [
+      "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole",
+      "iam:DeleteRole", "iam:TagRole", "iam:UntagRole", "iam:AttachRolePolicy", "iam:DetachRolePolicy",
+      "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary",
+    ]
+    Resource = values(local.rotation_role_arns)
+  }]
+
+  # Relay key parameters of one app, in every rotation region: the only SSM names a rotation role may write.
+  rotation_key_arns = { for app in var.rotation_apps : app => flatten([
+    for region in var.rotation_regions : [
+      for type in local.rotation_key_types :
+      "arn:aws:ssm:${region}:${var.account_id}:parameter${var.key_path_prefix}/${app}/${type}/*"
+    ]
+  ]) }
+}
+
+# Same trust pattern as the deploy role, with the environment rotation-APP. Deployments to that
+# environment are limited to main by its deployment branch policy (docs/ops/aws-setup.md, section 9).
+resource "aws_iam_role" "rotate" {
+  for_each = local.rotation_role_names
+
+  name                 = each.value
+  description          = "Assumed by GitHub Actions through OIDC to rotate the edge access key and the relay keys of one app. Writes keys, never reads them."
+  max_session_duration = 3600
+  tags                 = var.tags
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "GitHubActionsOidcPinnedToOneRotationEnvironment"
+      Effect    = "Allow"
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
+      Condition = {
+        StringEquals = {
+          "${local.oidc_host}:aud" = "sts.amazonaws.com"
+          "${local.oidc_host}:sub" = "${local.repo_subject_prefix}:environment:rotation-${each.key}"
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "rotate" {
+  for_each = local.rotation_role_names
+
+  name = "rotate-edge-key-and-relay-keys"
+  role = aws_iam_role.rotate[each.key].id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "EdgeUserKeysOnly"
+        Effect = "Allow"
+        Action = [
+          "iam:ListAccessKeys", "iam:CreateAccessKey", "iam:UpdateAccessKey", "iam:DeleteAccessKey",
+          "iam:GetAccessKeyLastUsed",
+        ]
+        Resource = "arn:aws:iam::${var.account_id}:user/${var.name_prefix}-${each.key}-edge"
+      },
+      {
+        # Metadata only, never values. DescribeParameters has no resource-level permissions.
+        Sid      = "ListKeyMetadata"
+        Effect   = "Allow"
+        Action   = ["ssm:DescribeParameters"]
+        Resource = "*"
+      },
+      {
+        # Write and delete, never read.
+        Sid      = "StageAndRetireRelayKeys"
+        Effect   = "Allow"
+        Action   = ["ssm:PutParameter", "ssm:DeleteParameter", "ssm:AddTagsToResource"]
+        Resource = local.rotation_key_arns[each.key]
+      },
+      {
+        Sid      = "ReadFunctionUrls"
+        Effect   = "Allow"
+        Action   = ["lambda:GetFunctionUrlConfig"]
+        Resource = [for region in var.rotation_regions : "arn:aws:lambda:${region}:${var.account_id}:function:${var.name_prefix}-${each.key}-*"]
+      },
+      {
+        Sid      = "Alert"
+        Effect   = "Allow"
+        Action   = ["sns:Publish"]
+        Resource = "arn:aws:sns:${var.alarm_topic_region}:${var.account_id}:${var.name_prefix}-${each.key}-alarms"
+      },
+      {
+        # Keys are staged under a new kid and never replaced. The condition key is not verified; see ADR 0002.
+        Sid      = "DenyOverwritingKeys"
+        Effect   = "Deny"
+        Action   = ["ssm:PutParameter"]
+        Resource = local.rotation_key_arns[each.key]
+        Condition = {
+          Bool = { "ssm:Overwrite" = "true" }
+        }
+      },
+      {
+        Sid      = "DenyReadingKeys"
+        Effect   = "Deny"
+        Action   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath", "ssm:GetParameterHistory", "kms:Decrypt"]
+        Resource = "*"
+      },
+      {
+        # APNs keys come from Apple's portal and stay manual (ADR 0002, section 2).
+        Sid      = "DenyApnsKeys"
+        Effect   = "Deny"
+        Action   = ["ssm:*"]
+        Resource = "arn:aws:ssm:*:${var.account_id}:parameter${var.key_path_prefix}/${each.key}/apns-*"
+      },
+    ]
   })
 }
 

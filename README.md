@@ -15,8 +15,11 @@ the relay delivers it with the publisher's key.
 - **Stateless.** No database of users, devices or servers. Permission to push
   is proven on every request by a ticket the relay issued earlier and by the
   signature of the sending server.
-- **End-to-end encrypted.** Alert content is encrypted between the user's
-  server and the device. The relay and the push provider see ciphertext.
+- **End-to-end encrypted alert text.** The title and body of an alert are
+  encrypted between the user's server and the device; the relay and the push
+  provider see the ciphertext and the delivery metadata. Live Activity updates
+  are not encrypted (ADR 0001, section 7). What each party sees:
+  [docs/privacy-claims.md](docs/privacy-claims.md).
 - **One codebase, one instance per app.** Each app runs its own deployed
   instance with its own keys; everything app-specific is configuration.
 - **Vendor neutral.** The core is forwarding logic behind ports. The runtime
@@ -25,18 +28,19 @@ the relay delivers it with the publisher's key.
 
 ## Status
 
-Phase 0 (foundations). Nothing is deployed yet and the contract `relay.v1` is
-not frozen. The architecture decisions are recorded under `docs/adr/`.
+Deployed for StudyAtrium: AWS Lambda in eu-central-1 and eu-west-1 behind a
+Cloudflare Worker. The contract `relay.v1` is not frozen. The architecture
+decisions are recorded under `docs/adr/`.
 
-The binary is complete and has never run against anything real. It serves every
-endpoint (`challenge`, `register`, `push`, `apps`, `healthz`) with real adapters: the
-App Attest verifier for registrations, the push gateway for Apple's push service,
-and the environment, directory or cloud (SSM Parameter Store) key source. One
-binary serves the two functions of a deployment (`RELAY_FUNCTION=register|push`), and
-`infra/scripts/build-package.sh` packs it for the cloud function. Everything is
-tested against local fakes of the provider, the cloud service and the device
-proof; nothing has run against the real push provider, a real device attestation or
-the real cloud, and no app profile is committed yet (`profiles/README.md`).
+The binary serves every endpoint (`challenge`, `register`, `push`, `apps`,
+`healthz`) with real adapters: the App Attest verifier for registrations, the
+push gateway for Apple's push service, and the environment, directory or cloud
+(SSM Parameter Store) key source. One binary serves the two functions of a
+deployment (`RELAY_FUNCTION=register|push`), and `infra/scripts/build-package.sh`
+packs it for the cloud function. The automated tests run against local fakes of
+the provider, the cloud service and the device proof; the deployed stack has
+been tried end to end with a real device, and `docs/privacy-claims.md` says
+which claims the tests prove and which only the providers can guarantee.
 
 ## Repository layout
 
