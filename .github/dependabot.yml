@@ -61,6 +61,12 @@ updates:
       edge-npm:
         patterns:
           - "*"
+    # TypeScript 7 (the native compiler) is not supported by typescript-eslint 8.x, which refuses
+    # to load with it (typescript-eslint issue 10940). Stay on 6.x until typescript-eslint supports 7;
+    # then remove this rule.
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: nuget
     directory: /clients/dotnet
     schedule:

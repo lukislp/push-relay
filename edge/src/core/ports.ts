@@ -14,6 +14,12 @@ export interface KeyHasher {
   hash(domain: "ip" | "server", parts: readonly string[]): Promise<string>;
 }
 
+/**
+ * Names the access key the worker signs with, as a short public fingerprint (never the key, never
+ * the secret). The adapter holds the access key id; `/healthz` shows the result.
+ */
+export type CredentialFingerprint = () => Promise<string>;
+
 export interface Limiters {
   /** Unauthenticated traffic, keyed by client address. */
   ip: RateLimiter;
@@ -51,6 +57,8 @@ export interface Deps {
   /** Makes every limiter key. No limiter ever sees a raw address or server id. */
   keyHasher: KeyHasher;
   upstream: Upstream;
+  /** Fingerprint of the access key in use, shown by the edge `/healthz`. */
+  credentialFingerprint: CredentialFingerprint;
   /** The address of the caller, used only as a limiter key. Null when the platform gave none. */
   clientAddress(request: Request): string | null;
 }
