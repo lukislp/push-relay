@@ -158,7 +158,7 @@ For one key type, in one rotator run:
 1. **Stage.** Generate 32 random bytes in the rotator's process (`crypto/rand`) and write them as
    `SecureString` with `--no-overwrite` semantics under the new kid, first `eu-central-1`, then
    `eu-west-1`. The activation time is at least the **lead** ahead: 3 days for scheduled runs, and at
-   least 1 hour for a manual run (the first run, section 9). The value exists only in the rotator's memory
+   least 2 hours for a manual run (the first run, section 9). The value exists only in the rotator's memory
    and in the two HTTPS request bodies.
 2. **Propagation, without action.** Every function in both regions loads the new kid on its next refresh,
    at most 10 minutes later, or at its next cold start. From then on it verifies the new kid but does not
@@ -343,7 +343,7 @@ work, so the edge keeps working. The owner then looks into it.
 
 - **Workflow** `.github/workflows/rotate-keys.yml`: `schedule` (daily, 03:17 UTC) and
   `workflow_dispatch` with the inputs `app`, `scope` (`edge`, `relay`, `all`), `dry_run` (default
-  **true**), `force` (`none`, `edge`, `ticket`, `challenge`, `device-ref`) and `lead_hours` (minimum 1;
+  **true**), `force` (`none`, `edge`, `ticket`, `challenge`, `device-ref`) and `lead_hours` (minimum 2;
   scheduled runs use 72).
 - A scheduled run acts only when the repository variable `ROTATION_SCHEDULE_ENABLED` is `true`. It stays
   `false` until the first run is done (section 9). The apps come from `ROTATION_APPS` (a JSON list), one
@@ -352,6 +352,13 @@ work, so the edge keeps working. The owner then looks into it.
   `step-security/harden-runner` with `egress-policy: block` and an allow-list: the regional STS, SSM and
   Lambda endpoints, `iam.amazonaws.com`, `sns.eu-central-1.amazonaws.com`, `api.cloudflare.com`, the
   edge host, the four function URL hosts and the Go module proxy.
+- As built (PR 5): a `prepare` job turns the trigger into the app list (a manual run: the `app` input; a
+  scheduled run: `ROTATION_APPS`, and nothing at all while `ROTATION_SCHEDULE_ENABLED` is not `true`). The
+  `rotate` job then checks every input, variable and secret it needs **before** the OIDC login, so a run
+  that is not set up fails with nothing done. It warns in the summary when the last commit on `main` is
+  older than 45 days (section 6, stale schedule). The `if: failure()` alert step runs only for runs that
+  act, not for dry runs, and only after the AWS login succeeded. `tools/rotateworkflow` tests the file:
+  no `upload-artifact`, no shell trace, no `--debug`, no `GITHUB_ENV`, only pinned actions.
 - **Tool** `cmd/rotate` in Go, built in the job. It uses no AWS SDK: the SigV4 signer moves from
   `internal/adapters/ssmkeys/internal/sigv4` to a shared internal package. The layers follow the
   repository's architecture:
@@ -403,6 +410,9 @@ work, so the edge keeps working. The owner then looks into it.
   deploy, read keys or touch APNs keys. Neither role can change the other.
 
 ## 8. What the owner sets up (instructions; the owner does every Cloudflare and AWS step)
+
+The concrete, current form of steps 1 to 3 is `docs/ops/aws-setup.md`, section 9, which also lists the
+first observed run. This section stays as the overview.
 
 Do these only after the implementation pull requests of section 10 are merged and PRs 1 and 2 are
 deployed.
@@ -457,7 +467,7 @@ deployed.
 ## 9. The first run: a planned key-rotation exercise with the owner
 
 The first real run is a planned exercise, done together with the owner and watched live. Proposed
-script:
+script (each run is a manual `workflow_dispatch` of *Rotate keys* from `main`; `dry_run` first):
 
 1. `dry_run: true`, `scope: all`, `force: edge` and `force: ticket` in turn. Read the job summaries
    together and check the planned actions, and that the log shows no value.
@@ -465,7 +475,7 @@ script:
    **test the rollback on purpose**: with the new key confirmed and the old key still active, the owner
    rolls the Worker back to the previous version in the dashboard. This settles the "not verified" point
    of section 4.5: does the fingerprint return to the old key? Then roll forward again.
-3. **Relay, staging for real** (`force: challenge`, `lead_hours: 1`). Check in the SSM console (names
+3. **Relay, staging for real** (`force: challenge`, `lead_hours: 2`). Check in the SSM console (names
    only) that the kid exists in both regions. After the activation hour, rerun: the step 4 check of
    section 3.3 must see the new challenge kid through the edge. The run the next day retires the old
    challenge kid.

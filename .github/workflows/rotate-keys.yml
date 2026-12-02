@@ -1,0 +1,269 @@
+name: Rotate keys
+
+# Runs the rotation tool (cmd/rotate, docs/rotation-tool.md) of ADR 0002 for each app: the edge access
+# key and the relay keys (ticket, challenge, device reference). It never runs on a pull request or a
+# push.
+#
+# Inert until the owner has done the steps of docs/ops/aws-setup.md, section 9:
+#   - A scheduled run does nothing (the job is skipped) until the repository variable
+#     ROTATION_SCHEDULE_ENABLED is `true`. Once it is, a missing variable or secret fails the run
+#     before any AWS or Cloudflare call, so nothing is ever half done.
+#   - A manual run defaults to a dry run, which makes only read-only calls.
+#
+# Repository variables:
+#   ROTATION_SCHEDULE_ENABLED  `true` lets the schedule act; anything else skips scheduled runs
+#   ROTATION_APPS              JSON list of app ids for scheduled runs, for example ["studyatrium"]
+# Environment `rotation-<app>` (only `main` may use it, no required reviewer: ADR 0002, decision 3):
+#   variables  AWS_ROTATION_ROLE_ARN   role created by the bootstrap (output rotation_role_arns)
+#              CLOUDFLARE_ACCOUNT_ID   account of the edge Worker
+#              EDGE_WORKER_NAME        for example push-relay-edge-studyatrium
+#              EDGE_HOST               public host of the edge, for example push.studyatrium.app
+#   secret     CLOUDFLARE_API_TOKEN    custom token, Account, Workers Scripts, Edit; only the rotate step
+#                                      gets it, and only for the scopes edge and all
+# The repository and its logs are public: the tool prints no key value, and this file uploads no
+# artifact, enables no shell trace and writes nothing to GITHUB_ENV (tools/rotateworkflow tests it).
+on:
+  schedule:
+    - cron: "17 3 * * *" # daily, 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      app:
+        description: App id, the part after rotation- in the environment name
+        required: true
+        default: studyatrium
+        type: string
+      scope:
+        description: What to rotate
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - edge
+          - relay
+      force:
+        description: Rotate this now, even if it is not due (must lie inside the scope)
+        required: true
+        default: none
+        type: choice
+        options:
+          - none
+          - edge
+          - ticket
+          - challenge
+          - device-ref
+      dry_run:
+        description: Read-only. Only the plan is written to the job summary.
+        required: true
+        default: true
+        type: boolean
+      lead_hours:
+        description: Hours between staging a relay kid and its activation, 2 to 720 (scheduled runs use 72)
+        required: true
+        default: "72"
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  # GitHub turns scheduled workflows off after 60 days without repository activity. Warn well before.
+  STALE_WARN_DAYS: "45"
+
+jobs:
+  prepare:
+    name: prepare
+    if: github.repository == 'lukislp/push-relay' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+      apps: ${{ steps.select.outputs.apps }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+      - name: Select the apps
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_APP: ${{ inputs.app }}
+          ENABLED: ${{ vars.ROTATION_SCHEDULE_ENABLED }}
+          APPS_VAR: ${{ vars.ROTATION_APPS }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = schedule ]; then
+            if [ "$ENABLED" != true ]; then
+              echo "Scheduled rotation is off: repository variable ROTATION_SCHEDULE_ENABLED is not true. Nothing was done." >> "$GITHUB_STEP_SUMMARY"
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ -z "$APPS_VAR" ]; then
+              echo "::error::repository variable ROTATION_APPS is not set (a JSON list such as [\"studyatrium\"])"
+              exit 1
+            fi
+            apps="$APPS_VAR"
+          else
+            apps="$(jq -cn --arg a "$INPUT_APP" '[$a]')"
+          fi
+          if ! jq -e 'type == "array" and length > 0 and length <= 10 and all(.[]; type == "string" and test("^[a-z][a-z0-9-]{1,23}$"))' <<<"$apps" >/dev/null 2>&1; then
+            echo "::error::the app list must be a JSON list of 1 to 10 lowercase app ids"
+            exit 1
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "apps=$(jq -c . <<<"$apps")" >> "$GITHUB_OUTPUT"
+
+  rotate:
+    name: rotate (${{ matrix.app }})
+    needs: prepare
+    if: needs.prepare.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: rotation-${{ matrix.app }}
+    # One rotation per app at a time. A manual run waits for the scheduled one; a running rotation
+    # is never cancelled.
+    concurrency:
+      group: rotate-${{ matrix.app }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # request the OIDC token; grants no resource access by itself
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        app: ${{ fromJSON(needs.prepare.outputs.apps) }}
+    env:
+      APP: ${{ matrix.app }}
+      # A scheduled run acts; a manual run acts only when dry_run is switched off.
+      DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
+      SCOPE: ${{ inputs.scope || 'all' }}
+      FORCE: ${{ inputs.force || 'none' }}
+      LEAD_HOURS: ${{ inputs.lead_hours || '72' }}
+      ROLE_ARN: ${{ vars.AWS_ROTATION_ROLE_ARN }}
+      CF_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      WORKER_NAME: ${{ vars.EDGE_WORKER_NAME }}
+      EDGE_HOST: ${{ vars.EDGE_HOST }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          # setup-go downloads from GitHub; the build resolves modules through the Go proxy. Each
+          # region has its own STS (OIDC login), SSM, Lambda (function URL configuration) endpoint;
+          # IAM is global; SNS is the primary region only (the alert). The direct proof of the new
+          # edge key calls the function URLs, which live under lambda-url.<region>.on.aws. The edge
+          # host is an environment variable, so the allow-list follows it.
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            proxy.golang.org:443
+            sum.golang.org:443
+            sts.eu-central-1.amazonaws.com:443
+            sts.eu-west-1.amazonaws.com:443
+            ssm.eu-central-1.amazonaws.com:443
+            ssm.eu-west-1.amazonaws.com:443
+            lambda.eu-central-1.amazonaws.com:443
+            lambda.eu-west-1.amazonaws.com:443
+            iam.amazonaws.com:443
+            sns.eu-central-1.amazonaws.com:443
+            *.lambda-url.eu-central-1.on.aws:443
+            *.lambda-url.eu-west-1.on.aws:443
+            api.cloudflare.com:443
+            ${{ vars.EDGE_HOST }}:443
+
+      # Everything that can be checked without a credential is checked first, before the OIDC login,
+      # so a run that is not set up fails here and has done nothing.
+      - name: Refuse to run before the environment is configured
+        env:
+          HAVE_CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          bad=0
+          fail() { echo "::error::$1"; bad=1; }
+          [[ "$APP" =~ ^[a-z][a-z0-9-]{1,23}$ ]] || fail "app must be a lowercase identifier"
+          case "$DRY_RUN" in true | false) ;; *) fail "dry_run must be true or false" ;; esac
+          case "$SCOPE" in all | edge | relay) ;; *) fail "scope must be all, edge or relay" ;; esac
+          case "$FORCE" in none | edge | ticket | challenge | device-ref) ;; *) fail "force is not one of none, edge, ticket, challenge, device-ref" ;; esac
+          if ! [[ "$LEAD_HOURS" =~ ^[0-9]{1,3}$ ]] || [ "$((10#$LEAD_HOURS))" -lt 2 ] || [ "$((10#$LEAD_HOURS))" -gt 720 ]; then
+            fail "lead_hours must be a whole number from 2 to 720"
+          fi
+          if [ -z "$ROLE_ARN" ]; then fail "variable AWS_ROTATION_ROLE_ARN is not set in the rotation-$APP environment"; fi
+          if [ -z "$EDGE_HOST" ]; then fail "variable EDGE_HOST is not set in the rotation-$APP environment"; fi
+          if [ "$SCOPE" != relay ]; then
+            if [ -z "$CF_ACCOUNT_ID" ]; then fail "variable CLOUDFLARE_ACCOUNT_ID is not set in the rotation-$APP environment"; fi
+            if [ -z "$WORKER_NAME" ]; then fail "variable EDGE_WORKER_NAME is not set in the rotation-$APP environment"; fi
+            if [ "$HAVE_CF_TOKEN" != true ]; then fail "secret CLOUDFLARE_API_TOKEN is not set in the rotation-$APP environment"; fi
+          fi
+          if [ -n "$ROLE_ARN" ] && ! [[ "$ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/.+$ ]]; then
+            fail "AWS_ROTATION_ROLE_ARN is not a role ARN"
+          fi
+          exit "$bad"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The tool is built from the checked-out commit, so what runs is what was reviewed. No prebuilt
+      # binary is downloaded.
+      - name: Build the rotation tool
+        run: go build -trimpath -o "$RUNNER_TEMP/rotate" ./cmd/rotate
+
+      # GitHub disables scheduled workflows after 60 days without repository activity (ADR 0002,
+      # decision 8). This is the check on the next run: a warning, not a failure. The 100-day
+      # calendar reminder is the backstop for a schedule that never comes back.
+      - name: Warn when the repository has been quiet for long
+        run: |
+          set -euo pipefail
+          last="$(git log -1 --format=%ct)"
+          days=$(( ($(date +%s) - last) / 86400 ))
+          if [ "$days" -ge "$STALE_WARN_DAYS" ]; then
+            msg="The last commit on main is $days days old. GitHub turns scheduled workflows off after 60 days without repository activity: push any commit, or re-enable the schedule in the Actions tab."
+            echo "::warning::$msg"
+            echo "**Warning:** $msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Sign in to AWS (OIDC)
+        id: aws
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_ROTATION_ROLE_ARN }}
+          aws-region: eu-central-1
+          role-session-name: rotate-keys
+
+      - name: Rotate
+        env:
+          # Only the Cloudflare scopes get the token, and only this step.
+          CLOUDFLARE_API_TOKEN: ${{ env.SCOPE != 'relay' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          args=(run -app "$APP" -edge-host "$EDGE_HOST" -scope "$SCOPE" -force "$FORCE"
+            -dry-run="$DRY_RUN" -lead-hours "$((10#$LEAD_HOURS))" -summary-file "$GITHUB_STEP_SUMMARY")
+          if [ "$SCOPE" != relay ]; then
+            args+=(-cloudflare-account-id "$CF_ACCOUNT_ID" -worker-name "$WORKER_NAME")
+          fi
+          "$RUNNER_TEMP/rotate" "${args[@]}"
+
+      # The job has already failed when this runs. It publishes a fixed text to the alarm topic, if
+      # that topic exists (it does once ALARM_EMAIL is set). A dry run alerts nobody.
+      - name: Alert
+        if: failure() && steps.aws.outcome == 'success' && env.DRY_RUN == 'false'
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          account="$(cut -d: -f5 <<<"$ROLE_ARN")"
+          "$RUNNER_TEMP/rotate" alert -app "$APP" \
+            -alarm-topic-arn "arn:aws:sns:eu-central-1:${account}:push-relay-${APP}-alarms" \
+            -run-url "$RUN_URL"
