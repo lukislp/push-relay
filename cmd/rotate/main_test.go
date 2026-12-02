@@ -32,29 +32,30 @@ func TestParseRun(t *testing.T) {
 	if !cfg.DryRun || cfg.Scope != rotator.ScopeAll || cfg.Force != rotation.ForceNone || cfg.Lead != 72*time.Hour || len(cfg.Regions) != 2 || cfg.Actions {
 		t.Fatalf("defaults: %+v", cfg)
 	}
-	cfg, err = parseRun(append([]string{"-dry-run=false", "-force", "challenge", "-lead-hours", "1", "-scope", "relay"}, base...), func(k string) string {
-		if k == "GITHUB_ACTIONS" {
-			return "true"
-		}
-		return ""
+	if cfg.Holder != "manual" {
+		t.Errorf("holder outside the workflow = %q", cfg.Holder)
+	}
+	cfg, err = parseRun(append([]string{"-dry-run=false", "-force", "challenge", "-lead-hours", "2", "-scope", "relay"}, base...), func(k string) string {
+		return map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}[k]
 	}, io.Discard)
-	if err != nil || cfg.DryRun || cfg.Force != rotation.ForceChallenge || cfg.Lead != time.Hour || !cfg.Actions {
+	if err != nil || cfg.DryRun || cfg.Force != rotation.ForceChallenge || cfg.Lead != 2*time.Hour || !cfg.Actions || cfg.Holder != "run 123/2" {
 		t.Fatalf("explicit: %+v %v", cfg, err)
 	}
-	if p := cfg.policy(); p.Lead != time.Hour || p.Cadence != 90*24*time.Hour {
+	if p := cfg.policy(); p.Lead != 2*time.Hour || p.Cadence != 90*24*time.Hour || p.Validate() != nil {
 		t.Fatalf("policy: %+v", p)
 	}
 	for name, args := range map[string][]string{
-		"lead below 1 hour":        append([]string{"-lead-hours", "0"}, base...),
-		"unknown force":            append([]string{"-force", "apns-production"}, base...),
-		"unknown scope":            append([]string{"-scope", "everything"}, base...),
-		"force edge, relay scope":  append([]string{"-force", "edge", "-scope", "relay"}, base...),
-		"force ticket, edge scope": append([]string{"-force", "ticket", "-scope", "edge"}, base...),
-		"no app":                   {"-edge-host", "push.example.org", "-scope", "relay"},
-		"no edge host":             {"-app", "a", "-scope", "relay"},
-		"edge scope without cf":    {"-app", "a", "-edge-host", "h", "-scope", "edge"},
-		"duplicate regions":        append([]string{"-regions", "eu-west-1,eu-west-1"}, base...),
-		"positional":               append(append([]string{}, base...), "extra"),
+		"lead of 1 hour (no repair window)": append([]string{"-lead-hours", "1"}, base...),
+		"lead below 1 hour":                 append([]string{"-lead-hours", "0"}, base...),
+		"unknown force":                     append([]string{"-force", "apns-production"}, base...),
+		"unknown scope":                     append([]string{"-scope", "everything"}, base...),
+		"force edge, relay scope":           append([]string{"-force", "edge", "-scope", "relay"}, base...),
+		"force ticket, edge scope":          append([]string{"-force", "ticket", "-scope", "edge"}, base...),
+		"no app":                            {"-edge-host", "push.example.org", "-scope", "relay"},
+		"no edge host":                      {"-app", "a", "-scope", "relay"},
+		"edge scope without cf":             {"-app", "a", "-edge-host", "h", "-scope", "edge"},
+		"duplicate regions":                 append([]string{"-regions", "eu-west-1,eu-west-1"}, base...),
+		"positional":                        append(append([]string{}, base...), "extra"),
 	} {
 		if _, err := parseRun(args, noenv, io.Discard); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -124,6 +125,12 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
 		w.alarmHit = true
 		w.mu.Unlock()
 		_, _ = rw.Write([]byte(`<PublishResponse/>`))
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/secrets"):
+		_, _ = rw.Write([]byte(`{"success":true,"result":[{"name":"AWS_CREDENTIALS","type":"secret_text"}]}`))
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/deployments"):
+		_, _ = rw.Write([]byte(`{"success":true,"result":{"deployments":[{"versions":[{"version_id":"11111111-2222-3333-4444-555555555555","percentage":100}]}]}}`))
+	case strings.HasPrefix(r.URL.Path, "/2021-10-31/functions/"):
+		_, _ = rw.Write([]byte(`{"FunctionUrl":"` + w.srv.URL + `/fn/","AuthType":"AWS_IAM"}`))
 	case r.URL.Path == "/user/tokens/verify":
 		_, _ = rw.Write([]byte(`{"success":true,"result":{"status":"active","expires_on":"2099-01-01T00:00:00Z"}}`))
 	case r.URL.Path == "/healthz":
@@ -185,7 +192,7 @@ func TestDryRunEndToEnd(t *testing.T) {
 		t.Fatalf("a dry run made non-read calls: %v", w.writes)
 	}
 	out := stdout.String()
-	for _, want := range []string{"plan: stage ticket kid", "plan: stage challenge kid", "phase A", "dry run: nothing was changed", "::add-mask::" + w.keyID} {
+	for _, want := range []string{"plan: stage ticket kid", "plan: stage challenge kid", "phase A", "4 function endpoints to prove", "dry run: nothing was changed", "::add-mask::" + w.keyID} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, out)
 		}

@@ -169,6 +169,24 @@ func TestTokenAndLegacy(t *testing.T) {
 	}
 }
 
+func TestSecrets(t *testing.T) {
+	answer := `{"success":true,"result":[{"name":"AWS_CREDENTIALS","type":"secret_text"},{"name":"AWS_SECRET_ACCESS_KEY","type":"secret_text"},{"name":"OTHER","type":"secret_text"}]}`
+	w, _ := setup(t, func(s seen) (int, string) {
+		if s.method != http.MethodGet || s.path != scriptPath+"/secrets" {
+			return 404, `{"success":false}`
+		}
+		return 200, answer
+	})
+	st, err := w.Secrets(context.Background())
+	if err != nil || !st.Checked || !st.Combined || !st.Legacy {
+		t.Fatalf("%+v %v", st, err)
+	}
+	answer = `{"success":true,"result":[{"name":"AWS_ACCESS_KEY_ID","type":"secret_text"}]}`
+	if st, err = w.Secrets(context.Background()); err != nil || st.Combined || !st.Legacy {
+		t.Fatalf("legacy only: %+v %v", st, err)
+	}
+}
+
 func TestConfig(t *testing.T) {
 	for name, cfg := range map[string]Config{
 		"bad account": {AccountID: "x", Script: script, Token: token},

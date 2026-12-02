@@ -82,6 +82,16 @@ func TestPlanEdge(t *testing.T) {
 			false, EdgeDeleteAbandoned, oldID, newID, false, false,
 		},
 		{
+			"two keys, the older in use, the newer younger than the abandon floor (another run may be proving it): hold",
+			EdgeObservation{Keys: []EdgeKey{aged, key(newID, true, now.Add(-time.Hour+time.Second))}, Health: healthy(oldID), Token: token},
+			false, EdgeHold, "", "", true, false,
+		},
+		{
+			"two keys, the older in use, the newer created this second: hold",
+			EdgeObservation{Keys: []EdgeKey{aged, key(newID, true, now)}, Health: healthy(oldID), Token: token},
+			false, EdgeHold, "", "", true, false,
+		},
+		{
 			"two keys, the older in use but inactive: hold",
 			EdgeObservation{Keys: []EdgeKey{key(oldID, false, now.Add(-91*day)), key(newID, true, now.Add(-time.Hour))}, Health: healthy(oldID), Token: token},
 			false, EdgeHold, "", "", true, false,
@@ -160,6 +170,30 @@ func TestPlanEdge(t *testing.T) {
 	}
 }
 
+func TestLegacyCleanup(t *testing.T) {
+	p := DefaultPolicy()
+	const id = "AKIDEXAMPLE0000000"
+	tok := TokenState{Checked: true, Active: true}
+	young := []EdgeKey{key(id, true, now.Add(-10*day))}
+	for _, tt := range []struct {
+		name    string
+		keys    []EdgeKey
+		secrets SecretState
+		want    bool
+	}{
+		{"combined in use, legacy left: clean up", young, SecretState{Checked: true, Combined: true, Legacy: true}, true},
+		{"no combined secret: the pair is the credential, keep it", young, SecretState{Checked: true, Legacy: true}, false},
+		{"nothing left over", young, SecretState{Checked: true, Combined: true}, false},
+		{"not observed", young, SecretState{Combined: true, Legacy: true}, false},
+		{"phase A due: not while in flux", []EdgeKey{key(id, true, now.Add(-90*day))}, SecretState{Checked: true, Combined: true, Legacy: true}, false},
+	} {
+		got := PlanEdge(EdgeObservation{Keys: tt.keys, Health: healthy(id), Token: tok, Secrets: tt.secrets}, now, p, false)
+		if got.CleanupLegacy != tt.want {
+			t.Errorf("%s: CleanupLegacy = %v", tt.name, got.CleanupLegacy)
+		}
+	}
+}
+
 // TestEdgeCycle walks the state machine through one rotation as the observations
 // change: due -> phase A -> soak -> phase B -> one key, not due.
 func TestEdgeCycle(t *testing.T) {
@@ -223,8 +257,25 @@ func TestJudgements(t *testing.T) {
 		}
 	}
 
-	if !AfterRedeploy(ok(oldFP), oldFP) || AfterRedeploy(ok(newFP), oldFP) || AfterRedeploy(EdgeHealth{Reachable: true, Status: "down", Credential: oldFP}, oldFP) {
-		t.Error("AfterRedeploy: the new key may be deleted only when the edge is ok on the old key")
+	if AbandonCheck(newFP, false).Severity != Info || AbandonCheck(newFP, true).Severity != Alert {
+		t.Error("AbandonCheck: a key that was ever used must not be deleted")
+	}
+
+	p0 := DefaultPolicy()
+	for _, tt := range []struct {
+		exists bool
+		since  time.Time
+		want   LockVerdict
+	}{
+		{false, time.Time{}, LockFree},
+		{true, now.Add(-10 * time.Minute), LockHeld},
+		{true, now.Add(-2 * time.Hour), LockHeld},
+		{true, now.Add(-2*time.Hour - time.Second), LockStale},
+		{true, now.Add(time.Hour), LockHeld},
+	} {
+		if got := JudgeLock(tt.exists, tt.since, now, p0); got != tt.want {
+			t.Errorf("JudgeLock(%v, %v) = %v, want %v", tt.exists, tt.since, got, tt.want)
+		}
 	}
 
 	for _, tt := range []struct {

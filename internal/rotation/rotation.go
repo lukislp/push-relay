@@ -80,10 +80,18 @@ type Policy struct {
 	StaleGrace time.Duration
 	// TokenWarning: a run warns when the edge API token expires within this time.
 	TokenWarning time.Duration
+	// AbandonFloor: a newer edge key that is not in use is treated as left behind by an
+	// interrupted phase A only when it is at least this old. A younger one may belong to
+	// a run that is still proving it, and is never deleted.
+	AbandonFloor time.Duration
+	// LockStale: a run lock older than this is taken to belong to a run that died.
+	LockStale time.Duration
 }
 
-// MinLead is the smallest lead a run accepts (a manual run, section 3.3).
-const MinLead = time.Hour
+// MinLead is the smallest lead a run accepts (a manual run). It is above the repair
+// window, so a kid that a manual run wrote to one region only can still be repaired by
+// the next run instead of blocking its key type.
+const MinLead = 2 * time.Hour
 
 // ScheduledLead is the lead of a scheduled run.
 const ScheduledLead = 72 * time.Hour
@@ -105,6 +113,8 @@ func DefaultPolicy() Policy {
 		LastUseSlack: time.Hour,
 		StaleGrace:   14 * day,
 		TokenWarning: 30 * day,
+		AbandonFloor: time.Hour,
+		LockStale:    2 * time.Hour,
 	}
 }
 
@@ -115,7 +125,10 @@ func (p Policy) Validate() error {
 		return fmt.Errorf("the lead must be at least %s", MinLead)
 	case p.Cadence <= p.Lead:
 		return errors.New("the cadence must be longer than the lead")
-	case p.RepairWindow <= 0 || p.Soak <= 0 || p.LastUseSlack < 0 || p.StaleGrace < 0 || p.TokenWarning < 0:
+	case p.Lead <= p.RepairWindow:
+		return errors.New("the lead must be longer than the repair window")
+	case p.RepairWindow <= 0 || p.Soak <= 0 || p.LastUseSlack < 0 || p.StaleGrace < 0 || p.TokenWarning < 0 ||
+		p.AbandonFloor <= 0 || p.LockStale <= 0:
 		return errors.New("the policy has a non-positive window")
 	}
 	for _, t := range KeyTypes {
@@ -175,6 +188,32 @@ func HasAlert(fs []Finding) bool {
 		}
 	}
 	return false
+}
+
+// LockVerdict judges the run lock a run observed before it acts.
+type LockVerdict int
+
+// The verdicts.
+const (
+	// LockFree: no lock exists; take it.
+	LockFree LockVerdict = iota + 1
+	// LockHeld: another run holds it; change nothing.
+	LockHeld
+	// LockStale: a lock older than Policy.LockStale is left by a run that died; remove
+	// it, then take it.
+	LockStale
+)
+
+// JudgeLock decides on an observed lock. since is when it was written. A lock from the
+// future (clock skew) counts as held.
+func JudgeLock(exists bool, since, now time.Time, p Policy) LockVerdict {
+	switch {
+	case !exists:
+		return LockFree
+	case now.Sub(since) > p.LockStale:
+		return LockStale
+	}
+	return LockHeld
 }
 
 // stamp formats a time for a finding.

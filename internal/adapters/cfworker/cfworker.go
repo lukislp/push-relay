@@ -228,6 +228,31 @@ func (w *Worker) Token(ctx context.Context) (rotation.TokenState, error) {
 	return state, nil
 }
 
+// Secrets lists the Worker's secret names (the API returns names and types, never
+// values) and reports whether the combined credential and the legacy pair exist.
+func (w *Worker) Secrets(ctx context.Context) (rotation.SecretState, error) {
+	_, env, err := w.do(ctx, "list secrets", http.MethodGet, w.scriptPath()+"/secrets", nil)
+	if err != nil {
+		return rotation.SecretState{}, err
+	}
+	var res []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(env.Result, &res); err != nil {
+		return rotation.SecretState{}, &Error{Op: "list secrets", Detail: "the result is not the expected JSON"}
+	}
+	state := rotation.SecretState{Checked: true}
+	for _, s := range res {
+		switch s.Name {
+		case SecretName:
+			state.Combined = true
+		case LegacySecretNames[0], LegacySecretNames[1]:
+			state.Legacy = true
+		}
+	}
+	return state, nil
+}
+
 // CurrentVersion returns the one version the Worker serves at 100 %. A split
 // (gradual) deployment is an error: the rollback could not restore it.
 func (w *Worker) CurrentVersion(ctx context.Context) (string, error) {

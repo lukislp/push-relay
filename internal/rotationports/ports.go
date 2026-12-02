@@ -115,7 +115,26 @@ type EdgeConfig interface {
 	CurrentVersion(ctx context.Context) (string, error)
 	// Token reports the state of the API token.
 	Token(ctx context.Context) (rotation.TokenState, error)
+	// Secrets reports which credential secrets exist (names only, never a value).
+	Secrets(ctx context.Context) (rotation.SecretState, error)
 }
+
+// RunLock keeps two acting runs of one app apart, also outside the workflow's own
+// concurrency group (a run started by hand from another branch, a re-run, a second
+// workflow). It is a marker in a store both runs see; Take fails with ErrLockHeld when
+// the marker exists, atomically.
+type RunLock interface {
+	// Observe reports whether the marker exists and when it was written.
+	Observe(ctx context.Context) (exists bool, since time.Time, err error)
+	// Take writes the marker; ErrLockHeld when it exists already.
+	Take(ctx context.Context, holder string) error
+	// Release removes the marker; a marker already gone counts as released.
+	Release(ctx context.Context) error
+}
+
+// ErrLockHeld is returned (possibly wrapped) by RunLock.Take when another run holds
+// the lock.
+var ErrLockHeld = errors.New("rotationports: the run lock is held")
 
 // EdgeConfigWriter changes the edge's configuration.
 type EdgeConfigWriter interface {
