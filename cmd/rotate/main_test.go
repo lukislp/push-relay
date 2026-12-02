@@ -100,6 +100,8 @@ type world struct {
 	keyID    string
 	srv      *httptest.Server
 	alarmHit bool
+	// tokenExpires is the end date the API token check reports; empty means far away.
+	tokenExpires string
 }
 
 func newWorld(t *testing.T) *world {
@@ -134,7 +136,11 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/2021-10-31/functions/"):
 		_, _ = rw.Write([]byte(`{"FunctionUrl":"` + w.srv.URL + `/fn/","AuthType":"AWS_IAM"}`))
 	case r.URL.Path == "/user/tokens/verify":
-		_, _ = rw.Write([]byte(`{"success":true,"result":{"status":"active","expires_on":"2099-01-01T00:00:00Z"}}`))
+		expires := w.tokenExpires
+		if expires == "" {
+			expires = "2099-01-01T00:00:00Z"
+		}
+		_, _ = rw.Write([]byte(`{"success":true,"result":{"status":"active","expires_on":"` + expires + `"}}`))
 	case r.URL.Path == "/healthz":
 		_, _ = rw.Write([]byte(`{"status":"ok","credential":"` + rotation.Fingerprint(w.keyID) + `","regions":{}}`))
 	case r.URL.Path == "/v1/challenge":
@@ -210,6 +216,46 @@ func TestDryRunEndToEnd(t *testing.T) {
 	data, err := os.ReadFile(summary) //nolint:gosec // a temp file of the test
 	if err != nil || !strings.Contains(string(data), "Key rotation for studyatrium (dry run)") || strings.Contains(string(data), w.keyID) {
 		t.Fatalf("summary: %v\n%s", err, data)
+	}
+}
+
+// TestTokenAlertExitCode: a token that ends within 14 days fails the run (exit 1, so the
+// workflow's alert step publishes), and names the end date and the replacement command.
+func TestTokenAlertExitCode(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		expires string // the fixed clock is 2027-03-01 03:17 UTC
+		code    int
+	}{
+		{"far away", "", 0},
+		{"31 days", "2027-04-01T03:17:00Z", 0},
+		{"20 days: warning only", "2027-03-21T03:17:00Z", 0},
+		{"14 days: alert", "2027-03-15T03:17:00Z", 1},
+		{"3 days: alert", "2027-03-04T03:17:00Z", 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.tokenExpires = tt.expires
+			host := strings.TrimPrefix(w.srv.URL, "https://")
+			cfg, err := parseRun([]string{"-app", "studyatrium", "-edge-host", host, "-cloudflare-account-id", "0123456789abcdef0123456789abcdef",
+				"-worker-name", "push-relay-edge-studyatrium"}, noenv, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			code := runRotation(context.Background(), cfg, w.env(), &stdout, &stderr)
+			if code != tt.code {
+				t.Fatalf("exit %d, want %d\n%s\n%s", code, tt.code, stdout.String(), stderr.String())
+			}
+			if tt.code == 1 {
+				out := stdout.String() + stderr.String()
+				for _, want := range []string{"the API token expires at " + tt.expires[:10], "gh secret set CLOUDFLARE_API_TOKEN --env rotation-<app>"} {
+					if !strings.Contains(out, want) {
+						t.Errorf("output lacks %q:\n%s", want, out)
+					}
+				}
+			}
+		})
 	}
 }
 

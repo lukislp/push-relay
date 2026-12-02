@@ -131,6 +131,31 @@ func TestPlanEdge(t *testing.T) {
 			false, EdgeNothing, oldID, "", false, false,
 		},
 		{
+			"the token expires in 15 days: warn, still act, no alert",
+			EdgeObservation{Keys: []EdgeKey{aged}, Health: healthy(oldID), Token: TokenState{Checked: true, Active: true, Expires: now.Add(15 * day)}},
+			false, EdgePhaseA, oldID, "", false, true,
+		},
+		{
+			"the token expires in 14 days: alert, still act",
+			EdgeObservation{Keys: []EdgeKey{aged}, Health: healthy(oldID), Token: TokenState{Checked: true, Active: true, Expires: now.Add(14 * day)}},
+			false, EdgePhaseA, oldID, "", true, false,
+		},
+		{
+			"the token expires in 1 day: alert, still act",
+			EdgeObservation{Keys: []EdgeKey{aged}, Health: healthy(oldID), Token: TokenState{Checked: true, Active: true, Expires: now.Add(day)}},
+			false, EdgePhaseA, oldID, "", true, false,
+		},
+		{
+			"the token expires in 1 day and nothing is due: alert, nothing to do",
+			EdgeObservation{Keys: []EdgeKey{young}, Health: healthy(oldID), Token: TokenState{Checked: true, Active: true, Expires: now.Add(day)}},
+			false, EdgeNothing, oldID, "", true, false,
+		},
+		{
+			"the token has expired: alert and hold",
+			EdgeObservation{Keys: []EdgeKey{aged}, Health: healthy(oldID), Token: TokenState{Checked: true, Active: true, Expires: now}},
+			false, EdgeHold, oldID, "", true, false,
+		},
+		{
 			"the token is not active: hold, even when a phase is due",
 			EdgeObservation{Keys: []EdgeKey{aged}, Health: healthy(oldID), Token: TokenState{Checked: true, Active: false}},
 			false, EdgeHold, oldID, "", true, false,
@@ -167,6 +192,25 @@ func TestPlanEdge(t *testing.T) {
 				t.Errorf("a second plan differs")
 			}
 		})
+	}
+}
+
+func TestTokenAlertText(t *testing.T) {
+	p := DefaultPolicy()
+	expires := now.Add(10 * day)
+	got := tokenFindings(TokenState{Checked: true, Active: true, Expires: expires, RenewHint: "Make a new token, then run: set-it-here"}, now, p)
+	if len(got) != 1 || got[0].Severity != Alert {
+		t.Fatalf("findings = %v, want one alert", got)
+	}
+	for _, want := range []string{"2027-03-11 03:17 UTC", "Make a new token, then run: set-it-here"} {
+		if !strings.Contains(got[0].Text, want) {
+			t.Errorf("alert text lacks %q: %s", want, got[0].Text)
+		}
+	}
+	// Without an adapter hint the alert still says what to do.
+	got = tokenFindings(TokenState{Checked: true, Active: true, Expires: expires}, now, p)
+	if len(got) != 1 || !strings.Contains(got[0].Text, "Create a new token") {
+		t.Errorf("alert without a hint: %v", got)
 	}
 }
 

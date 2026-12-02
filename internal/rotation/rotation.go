@@ -80,6 +80,10 @@ type Policy struct {
 	StaleGrace time.Duration
 	// TokenWarning: a run warns when the edge API token expires within this time.
 	TokenWarning time.Duration
+	// TokenAlert: a run fails with an alert when the edge API token expires within this
+	// time (owner decision 2026-12-02), so the failure mail reaches a person. The token
+	// still works then, so the rotation itself is not held.
+	TokenAlert time.Duration
 	// AbandonFloor: a newer edge key that is not in use is treated as left behind by an
 	// interrupted phase A only when it is at least this old. A younger one may belong to
 	// a run that is still proving it, and is never deleted.
@@ -114,6 +118,7 @@ func DefaultPolicy() Policy {
 		LastUseSlack: time.Hour,
 		StaleGrace:   14 * day,
 		TokenWarning: 30 * day,
+		TokenAlert:   14 * day,
 		AbandonFloor: time.Hour,
 		LockStale:    2 * time.Hour,
 	}
@@ -131,6 +136,8 @@ func (p Policy) Validate() error {
 	case p.RepairWindow <= 0 || p.Soak <= 0 || p.LastUseSlack < 0 || p.StaleGrace < 0 || p.TokenWarning < 0 ||
 		p.AbandonFloor <= 0 || p.LockStale <= 0:
 		return errors.New("the policy has a non-positive window")
+	case p.TokenAlert <= 0 || p.TokenAlert >= p.TokenWarning:
+		return errors.New("the token alert window must be positive and shorter than the token warning window")
 	}
 	for _, t := range KeyTypes {
 		if p.Retire[t] <= 0 {
