@@ -123,3 +123,36 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "rotation_apps" {
+  description = "App ids that get a key rotation role (ADR 0002). One role per app, trusted from the GitHub environment rotation-APP. Empty means no rotation role."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for app in var.rotation_apps : can(regex("^[a-z0-9][a-z0-9-]*$", app))]) && length(distinct(var.rotation_apps)) == length(var.rotation_apps)
+    error_message = "rotation_apps must be unique app ids: lower case letters, digits and hyphens."
+  }
+}
+
+variable "rotation_regions" {
+  description = "Regions that hold relay key parameters and function URLs. The rotation role may write keys and read function URL configs in these regions only."
+  type        = list(string)
+  default     = ["eu-central-1", "eu-west-1"]
+
+  validation {
+    condition     = length(var.rotation_regions) > 0 && alltrue([for r in var.rotation_regions : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", r))])
+    error_message = "rotation_regions must name at least one region, for example eu-central-1."
+  }
+}
+
+variable "alarm_topic_region" {
+  description = "Region of the alarm topic PREFIX-APP-alarms that a failed rotation notifies (the primary region)."
+  type        = string
+  default     = "eu-central-1"
+
+  validation {
+    condition     = can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", var.alarm_topic_region))
+    error_message = "alarm_topic_region must be a region name, for example eu-central-1."
+  }
+}

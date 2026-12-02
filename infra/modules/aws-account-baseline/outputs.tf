@@ -27,3 +27,7 @@ output "edge_boundary_arn" {
   description = "ARN of the permissions boundary every edge user must carry."
   value       = aws_iam_policy.edge_boundary.arn
 }
+output "rotation_role_arns" {
+  description = "ARN of the key rotation role of each app in rotation_apps. Store each one as the environment variable AWS_ROTATION_ROLE_ARN of the GitHub environment rotation-APP."
+  value       = { for app, role in aws_iam_role.rotate : app => role.arn }
+}

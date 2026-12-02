@@ -61,3 +61,8 @@ variable "budget_limit_usd" {
   type        = string
   default     = "1"
 }
+variable "rotation_apps" {
+  description = "App ids that get a key rotation role (ADR 0002)."
+  type        = list(string)
+  default     = []
+}

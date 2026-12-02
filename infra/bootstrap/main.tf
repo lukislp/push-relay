@@ -30,4 +30,5 @@ module "baseline" {
   state_access_principal_arns = var.state_access_principal_arns
   budget_email                = var.budget_email
   budget_limit_usd            = var.budget_limit_usd
+  rotation_apps               = var.rotation_apps
 }
