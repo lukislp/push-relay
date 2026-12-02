@@ -130,9 +130,11 @@ func PlanEdge(obs EdgeObservation, now time.Time, p Policy, force bool) EdgePlan
 	plan := edgeState(obs, now, p, force)
 	token := tokenFindings(obs.Token, now, p)
 	plan.Findings = append(plan.Findings, token...)
-	if HasAlert(token) {
+	if !tokenUsable(obs.Token, now) {
 		// Without a working token no swap can be made or undone: change nothing. A
-		// stale key, by contrast, still gets its phase A, and the run fails anyway.
+		// stale key, by contrast, still gets its phase A, and the run fails anyway. A
+		// token that is only close to its end still works, so its alert (below) fails
+		// the run without holding the rotation.
 		plan.Decision = EdgeHold
 	}
 	plan.CleanupLegacy, plan.Findings = legacyCleanup(plan, obs, plan.Findings)
@@ -259,17 +261,40 @@ func staleness(k EdgeKey, age time.Duration, p Policy) (Finding, bool) {
 	return Finding{}, false
 }
 
+// tokenUsable reports whether the token can still make calls: it is active and has not
+// reached its end date. A token that was not checked is not judged here.
+func tokenUsable(t TokenState, now time.Time) bool {
+	if !t.Checked {
+		return true
+	}
+	return t.Active && (t.Expires.IsZero() || t.Expires.After(now))
+}
+
+// tokenFindings grades the API token. Within TokenAlert of its end it is an alert: the
+// run fails so a person creates a new token, but the token still works, so the rotation
+// is not held (see PlanEdge). Within TokenWarning it is a warning.
 func tokenFindings(t TokenState, now time.Time, p Policy) []Finding {
 	switch {
 	case !t.Checked:
 		return nil
 	case !t.Active:
 		return []Finding{alert("edge: the API token is not active")}
-	case !t.Expires.IsZero() && !t.Expires.After(now.Add(p.TokenWarning)):
+	case t.Expires.IsZero():
+		return nil
+	case !t.Expires.After(now):
+		return []Finding{alert("edge: the API token expired at %s and the rotation cannot run. %s", stamp(t.Expires), newTokenHint)}
+	case !t.Expires.After(now.Add(p.TokenAlert)):
+		return []Finding{alert("edge: the API token expires at %s and the rotation stops working then. %s", stamp(t.Expires), newTokenHint)}
+	case !t.Expires.After(now.Add(p.TokenWarning)):
 		return []Finding{warn("edge: the API token expires at %s; create a new one", stamp(t.Expires))}
 	}
 	return nil
 }
+
+// newTokenHint tells a person how to replace the Cloudflare API token (ADR 0002,
+// decision 5).
+const newTokenHint = "Create a new Cloudflare API token (scope: Account, Workers Scripts, Edit; one account; 12 months) " +
+	"and set it with: gh secret set CLOUDFLARE_API_TOKEN --env rotation-<app>"
 
 func days(d time.Duration) string {
 	if d < 2*day {

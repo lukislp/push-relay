@@ -55,6 +55,7 @@ type world struct {
 	createFails        bool
 	setActiveFails     bool
 	tokenInactive      bool
+	tokenExpires       time.Time // zero: the token has no end date
 	versionFails       bool
 	// Secret names on the edge.
 	combinedSecret bool
@@ -334,7 +335,7 @@ func (w *world) CurrentVersion(context.Context) (string, error) {
 }
 
 func (w *world) Token(context.Context) (rotation.TokenState, error) {
-	return rotation.TokenState{Checked: true, Active: !w.tokenInactive}, nil
+	return rotation.TokenState{Checked: true, Active: !w.tokenInactive, Expires: w.tokenExpires}, nil
 }
 
 func (w *world) Secrets(context.Context) (rotation.SecretState, error) {

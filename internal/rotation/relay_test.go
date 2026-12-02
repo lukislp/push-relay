@@ -571,6 +571,13 @@ func TestPolicyAndInputs(t *testing.T) {
 	if bad.Validate() == nil {
 		t.Error("a cadence no longer than the lead is accepted")
 	}
+	for _, alertWindow := range []time.Duration{0, 30 * day, 31 * day} {
+		bad = DefaultPolicy()
+		bad.TokenAlert = alertWindow
+		if bad.Validate() == nil {
+			t.Errorf("a token alert window of %s is accepted", alertWindow)
+		}
+	}
 	for _, s := range []string{"", "none", "edge", "ticket", "challenge", "device-ref"} {
 		if _, err := ParseForce(s); err != nil {
 			t.Errorf("ParseForce(%q): %v", s, err)

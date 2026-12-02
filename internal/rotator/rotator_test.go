@@ -516,6 +516,32 @@ func TestTokenInactiveHolds(t *testing.T) {
 	}
 }
 
+// TestTokenExpiringSoonStillRotatesThenFails: within the 14-day alert window the token
+// still works, so the planned rotation runs to its end and the run then exits failed.
+func TestTokenExpiringSoonStillRotatesThenFails(t *testing.T) {
+	w, old := agedEdge()
+	w.tokenExpires = w.now.Add(14 * day)
+	failed, rec, _ := run(t, w, runOpts{scope: ScopeEdge})
+	if !failed {
+		t.Fatalf("a token that expires in 14 days must fail the run:\n%s", rec.text())
+	}
+	if len(w.keys) != 2 || w.versions[w.current] == old || !w.edgeWorks() {
+		t.Fatalf("the rotation did not run: keys=%d\n%s", len(w.keys), rec.text())
+	}
+	if !strings.Contains(rec.text(), "gh secret set CLOUDFLARE_API_TOKEN") {
+		t.Errorf("the alert does not say how to replace the token:\n%s", rec.text())
+	}
+}
+
+func TestTokenExpiredHolds(t *testing.T) {
+	w, _ := agedEdge()
+	w.tokenExpires = w.now
+	failed, _, _ := run(t, w, runOpts{scope: ScopeEdge})
+	if !failed || w.writes != 0 {
+		t.Fatal("an expired token must hold")
+	}
+}
+
 func TestAllScopeDoesBoth(t *testing.T) {
 	w, _ := agedEdge()
 	w.addKid(rotation.Challenge, "20260101-1")

@@ -231,7 +231,7 @@ Observations: the edge user's keys (id, status, creation time), the fingerprint 
 
 | Observed | Action |
 | --- | --- |
-| 1 active key, in use, younger than the cadence | nothing (warn when the Cloudflare token expires within 30 days) |
+| 1 active key, in use, younger than the cadence | nothing (warn when the Cloudflare token expires within 30 days, alert within 14 days) |
 | 1 active key, in use, at or past the cadence, or `force` | **phase A** |
 | 2 keys, the newer one in use, the newer one at least 24 h old | **phase B** |
 | 2 keys, the newer one in use, younger than 24 h | nothing (soak) |
@@ -313,7 +313,7 @@ the account). If it does, add `kms:Encrypt` with `kms:ViaService` and
 | Permissions | **Account, Workers Scripts, Edit**. Nothing else: no zone, DNS, WAF or account settings permission. |
 | Account resources | Include: only the account that holds `push-relay-edge-<app>` |
 | Client IP filtering | none. GitHub-hosted runners have no stable address range small enough to list. Self-hosted runners would be needed for that, which is out of scope. |
-| TTL | an end date 12 months out (decision 5). The rotator warns 30 days before it. |
+| TTL | an end date 12 months out (decision 5). The rotator warns 30 days before it and alerts from 14 days before it (decision 5). |
 
 Limit, stated plainly: Cloudflare's token permissions stop at the account. *Workers Scripts Edit* can
 change **any** Worker in that account, its code included, not only this Worker's secret. A leaked token
@@ -525,6 +525,9 @@ The proposal listed ten open questions. The owner accepted every recommended ans
 4. **The old edge key is deleted after the 24-hour soak** (phase B, with the `LastUsedDate` check), not in
    the run that swaps the secret.
 5. **The Cloudflare token expires after 12 months**, and the rotator warns 30 days ahead. No IP filter.
+   Owner decision 2026-12-02: from 14 days before the end date the rotator **alerts** instead of
+   warning (the run exits 1, so SNS and GitHub's failure mail fire). The token still works then, so
+   the alert does not hold the rotation; only an expired or inactive token does.
 6. **The public edge `/healthz` shows the 8-character fingerprint** of the access key id in use.
 7. **Alerts go to both** the SNS alarm topic (when `ALARM_EMAIL` is set) and GitHub's failure
    notification.

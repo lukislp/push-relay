@@ -212,6 +212,23 @@ The edge interface is that of edge PR #32 (`feat/edge-combined-credentials`):
 
 The fingerprint test uses the same vectors as the edge's tests.
 
+### The Cloudflare API token's end date (what happens when)
+
+Every edge run reads the token's end date (`GET /user/tokens/verify`). Owner decision 2026-12-02: the
+alert starts 14 days before the end, so the failure mail reaches a person while the token still works.
+
+| Time to the end date | Finding | Run | Edge rotation |
+| --- | --- | --- | --- |
+| more than 30 days | none | green | as planned |
+| 30 days down to more than 14 days | warning | green, no mail | as planned |
+| 14 days or less, token active | **alert**: names the end date and says to create a new token (Account, Workers Scripts, Edit; one account; 12 months) and set it with `gh secret set CLOUDFLARE_API_TOKEN --env rotation-<app>` | exit 1: `rotate alert` publishes to SNS and GitHub sends its failure mail | **still performed**: the token works, so the planned phase runs to its end and the run then fails |
+| reached, or token not active | alert | exit 1 | **held**: no swap can be made or undone without a working token |
+
+In the planner the end-date alert is an ordinary `Alert` finding. What holds the edge is the pure
+check `tokenUsable` (active and not past its end), not the severity, so the rotation and the alert are
+independent. The windows are `Policy.TokenWarning` (30 days) and `Policy.TokenAlert` (14 days);
+`Validate` requires `TokenAlert` to be positive and shorter than `TokenWarning`.
+
 ## Proposals (choices this PR made where the ADR leaves room)
 
 - **Masking:** the access key ids are masked, but the new secret is not passed to `::add-mask::`.
