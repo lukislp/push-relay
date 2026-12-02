@@ -343,8 +343,8 @@ work, so the edge keeps working. The owner then looks into it.
 
 - **Workflow** `.github/workflows/rotate-keys.yml`: `schedule` (daily, 03:17 UTC) and
   `workflow_dispatch` with the inputs `app`, `scope` (`edge`, `relay`, `all`), `dry_run` (default
-  **true**), `force` (`none`, `edge`, `ticket`, `challenge`, `device-ref`) and `lead_hours` (minimum 2;
-  scheduled runs use 72).
+  **true**), `force` (`none`, `edge`, `ticket`, `challenge`, `device-ref`) and `lead_hours` (minimum 2,
+  above the 1-hour repair window of section 3.3; scheduled runs use 72).
 - A scheduled run acts only when the repository variable `ROTATION_SCHEDULE_ENABLED` is `true`. It stays
   `false` until the first run is done (section 9). The apps come from `ROTATION_APPS` (a JSON list), one
   matrix job per app, in the environment `rotation-<app>`.

@@ -55,9 +55,35 @@ type world struct {
 	createFails        bool
 	setActiveFails     bool
 	tokenInactive      bool
+	versionFails       bool
+	// Secret names on the edge.
+	combinedSecret bool
+	legacySecrets  bool
+	legacyFails    bool
+	// The run lock.
+	lockHeld      bool
+	lockSince     time.Time
+	lockHolder    string
+	takeAmbiguous bool
+	takes         int
+	// ctxAware: calls fail on a cancelled context, as real network calls do.
+	ctxAware bool
+	// onProve runs once, outside the world's mutex, when the first direct proof is made:
+	// the moment a run sits between creating its key and swapping it in.
+	onProve func()
+	// onPut runs once, outside the mutex, before the credential is stored.
+	onPut func()
 
 	calls  []string
 	writes int
+}
+
+// ctxErr is the failure of a context-aware call.
+func (w *world) ctxErr(ctx context.Context) error {
+	if w.ctxAware && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return nil
 }
 
 const (
@@ -234,10 +260,13 @@ func (w *world) SetActive(_ context.Context, id string, active bool) error {
 	return nil
 }
 
-func (w *world) Delete(_ context.Context, id string) error {
+func (w *world) Delete(ctx context.Context, id string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.log("Delete %s", rotation.Fingerprint(id))
+	if err := w.ctxErr(ctx); err != nil {
+		return err
+	}
 	w.writes++
 	for i := range w.keys {
 		if w.keys[i].ID == id {
@@ -253,6 +282,9 @@ func (w *world) Delete(_ context.Context, id string) error {
 type endpoints struct{ w *world }
 
 func (e endpoints) List(context.Context) ([]rotationports.Endpoint, error) {
+	e.w.mu.Lock()
+	e.w.log("Endpoints")
+	e.w.mu.Unlock()
 	var out []rotationports.Endpoint
 	for _, r := range e.w.regions {
 		for _, role := range []string{"register", "push"} {
@@ -262,9 +294,19 @@ func (e endpoints) List(context.Context) ([]rotationports.Endpoint, error) {
 	return out, nil
 }
 
-func (w *world) Prove(_ context.Context, ep rotationports.Endpoint, key rotationports.NewKey) error {
+func (w *world) Prove(ctx context.Context, ep rotationports.Endpoint, key rotationports.NewKey) error {
+	w.mu.Lock()
+	hook := w.onProve
+	w.onProve = nil
+	w.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.ctxErr(ctx); err != nil {
+		return err
+	}
 	w.log("Prove %s %s", ep.Region, ep.Role)
 	if w.proveFails {
 		return rotationports.ErrForbidden
@@ -284,6 +326,10 @@ func (w *world) Prove(_ context.Context, ep rotationports.Endpoint, key rotation
 func (w *world) CurrentVersion(context.Context) (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.log("CurrentVersion")
+	if w.versionFails {
+		return "", errFake
+	}
 	return w.current, nil
 }
 
@@ -291,16 +337,87 @@ func (w *world) Token(context.Context) (rotation.TokenState, error) {
 	return rotation.TokenState{Checked: true, Active: !w.tokenInactive}, nil
 }
 
-func (w *world) PutCredential(_ context.Context, key rotationports.NewKey) error {
+func (w *world) Secrets(context.Context) (rotation.SecretState, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return rotation.SecretState{
+		Checked: true, Combined: w.combinedSecret, Legacy: w.legacySecrets,
+		// Every deploy makes a new version; a rollback serves an older one.
+		DeployedIsLatest: w.current == fmt.Sprintf("00000000-0000-0000-0000-%012d", w.nextVer),
+	}, nil
+}
+
+// --- RunLock ---
+
+type lock struct{ w *world }
+
+func (l lock) Observe(context.Context) (rotationports.LockInfo, error) {
+	l.w.mu.Lock()
+	defer l.w.mu.Unlock()
+	return rotationports.LockInfo{Exists: l.w.lockHeld, Since: l.w.lockSince, Holder: l.w.lockHolder}, nil
+}
+
+func (l lock) Take(_ context.Context, holder string) error {
+	l.w.mu.Lock()
+	defer l.w.mu.Unlock()
+	l.w.takes++
+	if l.w.lockHeld {
+		return rotationports.ErrLockHeld
+	}
+	l.w.lockHeld, l.w.lockSince, l.w.lockHolder = true, l.w.now, holder
+	if l.w.takeAmbiguous {
+		// Written, but the answer is lost (a timeout).
+		return errFake
+	}
+	return nil
+}
+
+func (l lock) Release(ctx context.Context) error {
+	l.w.mu.Lock()
+	defer l.w.mu.Unlock()
+	if err := l.w.ctxErr(ctx); err != nil {
+		return err
+	}
+	l.w.lockHeld, l.w.lockHolder = false, ""
+	return nil
+}
+
+func (lock) Where() rotationports.LockLocation {
+	return rotationports.LockLocation{Region: r1, Name: "/lock", RemoveByHand: "remove /lock by hand"}
+}
+
+// noLock grants every run: it stands for a lock that failed to keep runs apart, so a
+// test can show the planner's own guard.
+type noLock struct{}
+
+func (noLock) Observe(context.Context) (rotationports.LockInfo, error) {
+	return rotationports.LockInfo{}, nil
+}
+func (noLock) Take(context.Context, string) error { return nil }
+func (noLock) Release(context.Context) error      { return nil }
+func (noLock) Where() rotationports.LockLocation  { return rotationports.LockLocation{} }
+
+func (w *world) PutCredential(ctx context.Context, key rotationports.NewKey) error {
+	w.mu.Lock()
+	hook := w.onPut
+	w.onPut = nil
+	w.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.log("PutCredential %s", rotation.Fingerprint(key.ID))
+	if err := w.ctxErr(ctx); err != nil {
+		return err
+	}
 	if !bytes.Equal(key.Secret, w.secrets[key.ID]) {
 		return errors.New("fake: the edge got the wrong secret")
 	}
 	if w.putSecretFails {
 		return errFake
 	}
+	w.combinedSecret = true
 	w.writes++
 	if w.putSecretSilent {
 		return nil
@@ -309,10 +426,13 @@ func (w *world) PutCredential(_ context.Context, key rotationports.NewKey) error
 	return nil
 }
 
-func (w *world) Redeploy(_ context.Context, version string) error {
+func (w *world) Redeploy(ctx context.Context, version string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.log("Redeploy")
+	if err := w.ctxErr(ctx); err != nil {
+		return err
+	}
 	if w.redeployFails {
 		return errFake
 	}
@@ -334,14 +454,21 @@ func (w *world) DeleteLegacyCredential(context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.log("DeleteLegacyCredential")
+	if w.legacyFails {
+		return errFake
+	}
+	w.legacySecrets = false
 	return nil
 }
 
 // --- Edge ---
 
-func (w *world) Health(context.Context) (rotation.EdgeHealth, error) {
+func (w *world) Health(ctx context.Context) (rotation.EdgeHealth, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.ctxErr(ctx); err != nil {
+		return rotation.EdgeHealth{}, err
+	}
 	status := "ok"
 	if !w.edgeWorks() {
 		status = "down"

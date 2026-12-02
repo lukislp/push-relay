@@ -29,9 +29,15 @@ type runConfig struct {
 	WorkerName    string
 	SummaryFile   string
 	Actions       bool
+	// Holder names the run in the run lock: "run <GITHUB_RUN_ID>/<attempt>" in the
+	// workflow, "manual" elsewhere.
+	Holder string
 }
 
-var appPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var (
+	appPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	runIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
+)
 
 // parseRun reads the flags of `rotate run`. getenv supplies GITHUB_ACTIONS only.
 func parseRun(args []string, getenv func(string) string, stderr io.Writer) (runConfig, error) {
@@ -41,7 +47,7 @@ func parseRun(args []string, getenv func(string) string, stderr io.Writer) (runC
 		cfg       runConfig
 		scope     = fs.String("scope", "all", "what to rotate: edge, relay or all")
 		force     = fs.String("force", "none", "rotate now: none, edge, ticket, challenge or device-ref")
-		leadHours = fs.Int("lead-hours", 72, "hours between staging a relay kid and its activation (at least 1; scheduled runs use 72)")
+		leadHours = fs.Int("lead-hours", 72, "hours between staging a relay kid and its activation (at least 2; scheduled runs use 72)")
 		regions   = fs.String("regions", "eu-central-1,eu-west-1", "the relay's regions, primary first, comma-separated")
 	)
 	fs.StringVar(&cfg.App, "app", "", "the app id (required)")
@@ -71,10 +77,17 @@ func parseRun(args []string, getenv func(string) string, stderr io.Writer) (runC
 		cfg.Force != rotation.ForceEdge && cfg.Force != rotation.ForceNone && cfg.Scope == rotator.ScopeEdge {
 		return runConfig{}, errors.New("force names something outside the scope")
 	}
-	if *leadHours < 1 || *leadHours > 24*30 {
-		return runConfig{}, errors.New("lead-hours must be between 1 and 720")
-	}
 	cfg.Lead = time.Duration(*leadHours) * time.Hour
+	if cfg.Lead < rotation.MinLead || *leadHours > 24*30 {
+		return runConfig{}, fmt.Errorf("lead-hours must be between %d and 720", int(rotation.MinLead/time.Hour))
+	}
+	cfg.Holder = "manual"
+	if id := getenv("GITHUB_RUN_ID"); runIDPattern.MatchString(id) {
+		cfg.Holder = "run " + id
+		if attempt := getenv("GITHUB_RUN_ATTEMPT"); runIDPattern.MatchString(attempt) {
+			cfg.Holder += "/" + attempt
+		}
+	}
 	for _, r := range strings.Split(*regions, ",") {
 		if r = strings.TrimSpace(r); r != "" {
 			cfg.Regions = append(cfg.Regions, r)

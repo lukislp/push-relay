@@ -54,8 +54,12 @@ func assemble(cfg runConfig, env environment, stdout io.Writer) (assembly, error
 	if err != nil {
 		return assembly{}, err
 	}
+	lock, err := awsrotate.NewRunLock(client, cfg.KeyPathPrefix+"/"+cfg.App, cfg.Regions[0])
+	if err != nil {
+		return assembly{}, err
+	}
 	refusing := &rotator.Refusing{}
-	deps := rotator.Deps{Clock: env.clock, Random: env.random, Reporter: out, Masker: out, Edge: edge}
+	deps := rotator.Deps{Clock: env.clock, Random: env.random, Reporter: out, Masker: out, Edge: edge, Lock: lock}
 
 	if cfg.Scope != rotator.ScopeEdge {
 		store, err := awsrotate.NewKeyStore(client, cfg.KeyPathPrefix+"/"+cfg.App)
@@ -90,7 +94,7 @@ func assemble(cfg runConfig, env environment, stdout io.Writer) (assembly, error
 		}
 	}
 	r, err := rotator.New(deps, rotator.Options{
-		Scope: cfg.Scope, Force: cfg.Force, DryRun: cfg.DryRun, Policy: cfg.policy(), Regions: cfg.Regions,
+		Scope: cfg.Scope, Force: cfg.Force, DryRun: cfg.DryRun, Policy: cfg.policy(), Regions: cfg.Regions, Holder: cfg.Holder,
 	}, rotator.DefaultTiming())
 	if err != nil {
 		return assembly{}, err

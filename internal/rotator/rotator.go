@@ -53,6 +53,9 @@ type Options struct {
 	DryRun  bool
 	Policy  rotation.Policy
 	Regions []string
+	// Holder names the run in the lock marker (for example the workflow run id). It
+	// is public.
+	Holder string
 }
 
 // Timing holds the waits of the steps (ADR 0002, section 4.2).
@@ -103,6 +106,10 @@ type Deps struct {
 	EdgeConfig      rotationports.EdgeConfig
 	EdgeWriter      rotationports.EdgeConfigWriter
 	Edge            rotationports.Edge
+
+	// Lock is taken by every acting run before it observes anything, and released at
+	// its end. A dry run does not take it: it changes nothing.
+	Lock rotationports.RunLock
 }
 
 // Rotator runs one rotation.
@@ -110,6 +117,7 @@ type Rotator struct {
 	d      Deps
 	o      Options
 	t      Timing
+	holder string
 	failed bool
 }
 
@@ -130,6 +138,19 @@ func New(d Deps, o Options, t Timing) (*Rotator, error) {
 	if t.Attempts < 1 {
 		return nil, errors.New("rotator: at least one attempt is required")
 	}
+	holder := o.Holder
+	if !o.DryRun {
+		if d.Lock == nil || d.Random == nil {
+			return nil, errors.New("rotator: an acting run needs the run lock and randomness")
+		}
+		// A random suffix makes the holder unique, so a run recognises its own lock
+		// after a take with an unknown outcome even when two runs share a name.
+		nonce := make([]byte, 4)
+		if _, err := io.ReadFull(d.Random, nonce); err != nil {
+			return nil, errors.New("rotator: the randomness source failed")
+		}
+		holder = fmt.Sprintf("%s #%x", o.Holder, nonce)
+	}
 	if o.Scope.relay() {
 		if err := rotation.ValidateRegions(o.Regions); err != nil {
 			return nil, err
@@ -141,7 +162,7 @@ func New(d Deps, o Options, t Timing) (*Rotator, error) {
 	if o.Scope.edge() && (d.AccessKeys == nil || d.AccessKeyWriter == nil || d.Endpoints == nil || d.Prober == nil || d.EdgeConfig == nil || d.EdgeWriter == nil) {
 		return nil, errors.New("rotator: the edge scope needs the access key, endpoint, prober and edge config ports")
 	}
-	return &Rotator{d: d, o: o, t: t}, nil
+	return &Rotator{d: d, o: o, t: t, holder: holder}, nil
 }
 
 // report forwards a finding and remembers an alert.
@@ -174,6 +195,17 @@ func (r *Rotator) Run(ctx context.Context) (failed bool) {
 		mode = "dry run: read-only calls only, nothing is changed"
 	}
 	r.infof("run at %s, scope %s, force %s, lead %s (%s)", now.UTC().Format(time.RFC3339), r.o.Scope, r.o.Force, r.o.Policy.Lead, mode)
+
+	if r.o.DryRun {
+		if r.d.Lock != nil {
+			r.reportLock(ctx, now)
+		}
+	} else {
+		if !r.takeLock(ctx, now) {
+			return r.failed
+		}
+		defer r.releaseLock(ctx)
+	}
 
 	var (
 		relayPlan    rotation.RelayPlan
@@ -253,7 +285,101 @@ func (r *Rotator) planEdge(ctx context.Context, now time.Time) (rotation.EdgePla
 		r.report(f)
 	}
 	r.infof("plan: edge: %s", plan.Decision)
-	return plan, plan.Decision != rotation.EdgeHold && plan.Decision != rotation.EdgeNothing
+	if plan.Decision == rotation.EdgePhaseA && !r.phaseAReadable(ctx) {
+		return plan, false
+	}
+	if plan.CleanupLegacy {
+		r.infof("plan: edge: delete the legacy secret pair")
+	}
+	actable := plan.Decision != rotation.EdgeHold && plan.Decision != rotation.EdgeNothing
+	return plan, actable || plan.CleanupLegacy
+}
+
+// phaseAReadable makes the reads phase A depends on already while planning, so a dry
+// run shows a missing permission or a deployment the rollback could not restore before
+// any key exists. Phase A reads them again when it acts.
+func (r *Rotator) phaseAReadable(ctx context.Context) bool {
+	if _, err := r.d.EdgeConfig.CurrentVersion(ctx); err != nil {
+		r.alertf("edge: reading the edge's current version failed (%s); phase A cannot roll back, nothing is changed", errText(err))
+		return false
+	}
+	eps, err := r.d.Endpoints.List(ctx)
+	if err != nil || len(eps) == 0 {
+		r.alertf("edge: listing the function endpoints failed (%s); nothing is changed", errText(err))
+		return false
+	}
+	r.infof("plan: edge: the edge's current version is readable, %d function endpoints to prove", len(eps))
+	return true
+}
+
+// takeLock takes the run lock (section 6, overlapping runs). A held lock changes
+// nothing and alerts. A stale lock is never taken over: removing it and taking it are
+// two calls, so two runs could both end up holding it. It means a job was killed; a
+// person removes it with the command the alert names.
+func (r *Rotator) takeLock(ctx context.Context, now time.Time) bool {
+	info, err := r.d.Lock.Observe(ctx)
+	if err != nil {
+		r.alertf("lock: reading the run lock failed (%s); nothing is changed", errText(err))
+		return false
+	}
+	where := r.d.Lock.Where()
+	switch rotation.JudgeLock(info.Exists, info.Since, now, r.o.Policy) {
+	case rotation.LockHeld:
+		r.alertf("lock: the run lock is held by %q since %s; nothing is changed", info.Holder, info.Since.UTC().Format(time.RFC3339))
+		return false
+	case rotation.LockStale:
+		r.alertf("lock: the run lock %s in %s is stale: held by %q since %s (%s ago), so a run was killed while it acted. "+
+			"Nothing is changed. Check that no rotation run is active, then remove it by hand: %s",
+			where.Name, where.Region, info.Holder, info.Since.UTC().Format(time.RFC3339), now.Sub(info.Since).Round(time.Minute), where.RemoveByHand)
+		return false
+	}
+	err = r.d.Lock.Take(ctx, r.holder)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, rotationports.ErrLockHeld):
+		r.alertf("lock: another run took the run lock first; nothing is changed")
+		return false
+	}
+	// The outcome is unknown (a timeout, say): the marker may have been written. Look,
+	// and if it is ours, give it back; either way this run changes nothing.
+	r.alertf("lock: taking the run lock failed (%s); nothing is changed", errText(err))
+	rctx := context.WithoutCancel(ctx)
+	seen, oerr := r.d.Lock.Observe(rctx)
+	switch {
+	case oerr != nil:
+		r.alertf("lock: the run lock cannot be read after the failed take (%s); if it names %q, remove it by hand: %s", errText(oerr), r.holder, where.RemoveByHand)
+	case seen.Exists && seen.Holder == r.holder:
+		r.releaseLock(ctx)
+		r.infof("lock: the failed take had written the lock after all; it was released")
+	}
+	return false
+}
+
+// reportLock tells what a dry run sees of the lock, without taking it.
+func (r *Rotator) reportLock(ctx context.Context, now time.Time) {
+	info, err := r.d.Lock.Observe(ctx)
+	if err != nil {
+		r.warnf("lock: reading the run lock failed (%s)", errText(err))
+		return
+	}
+	switch rotation.JudgeLock(info.Exists, info.Since, now, r.o.Policy) {
+	case rotation.LockFree:
+		r.infof("lock: free")
+	case rotation.LockHeld:
+		r.infof("lock: held by %q since %s; an acting run would stop", info.Holder, info.Since.UTC().Format(time.RFC3339))
+	case rotation.LockStale:
+		r.warnf("lock: stale, held by %q since %s; an acting run would stop until it is removed by hand: %s",
+			info.Holder, info.Since.UTC().Format(time.RFC3339), r.d.Lock.Where().RemoveByHand)
+	}
+}
+
+// releaseLock runs even when the run was stopped.
+func (r *Rotator) releaseLock(ctx context.Context) {
+	rctx := context.WithoutCancel(ctx)
+	if err := r.retry(rctx, func() error { return r.d.Lock.Release(rctx) }); err != nil {
+		r.alertf("lock: releasing the run lock failed (%s); the next run after it goes stale removes it", errText(err))
+	}
 }
 
 func (r *Rotator) observeEdge(ctx context.Context) (rotation.EdgeObservation, error) {
@@ -272,7 +398,11 @@ func (r *Rotator) observeEdge(ctx context.Context) (rotation.EdgeObservation, er
 	if err != nil {
 		return rotation.EdgeObservation{}, fmt.Errorf("checking the edge API token failed (%s)", errText(err))
 	}
-	return rotation.EdgeObservation{Keys: keys, Health: h, Token: token}, nil
+	secrets, err := r.d.EdgeConfig.Secrets(ctx)
+	if err != nil {
+		return rotation.EdgeObservation{}, fmt.Errorf("listing the edge's secret names failed (%s)", errText(err))
+	}
+	return rotation.EdgeObservation{Keys: keys, Health: h, Token: token, Secrets: secrets}, nil
 }
 
 // errText is the text of an error from a port. The adapters' errors name the step and
@@ -399,7 +529,26 @@ func (r *Rotator) executeEdge(ctx context.Context, plan rotation.EdgePlan, again
 		r.phaseA(ctx, plan.InUse)
 	case rotation.EdgePhaseB:
 		r.phaseB(ctx, plan.InUse, plan.Other)
+	case rotation.EdgeNothing:
+		if plan.CleanupLegacy {
+			if err := r.retry(ctx, func() error { return r.d.EdgeWriter.DeleteLegacyCredential(ctx) }); err != nil {
+				r.warnf("edge: deleting the legacy credential secrets failed (%s); the next run retries", errText(err))
+				return
+			}
+			r.infof("done: edge: deleted the legacy secret pair")
+		}
 	case rotation.EdgeDeleteAbandoned:
+		// The second fact before a delete: the key was never used (the first, its age,
+		// is in the plan). A key that signed anything may be live somewhere.
+		_, used, err := r.d.AccessKeys.LastUsed(ctx, plan.Other.ID)
+		if err != nil {
+			r.alertf("edge: reading when key %s was last used failed (%s); nothing is changed", plan.Other.Fingerprint, errText(err))
+			return
+		}
+		if f := rotation.AbandonCheck(plan.Other.Fingerprint, used); f.Severity == rotation.Alert {
+			r.report(f)
+			return
+		}
 		if err := r.retry(ctx, func() error { return r.d.AccessKeyWriter.Delete(ctx, plan.Other.ID) }); err != nil {
 			r.alertf("edge: deleting the abandoned key %s failed (%s)", plan.Other.Fingerprint, errText(err))
 			return
@@ -456,6 +605,18 @@ func (r *Rotator) phaseA(ctx context.Context, old rotation.EdgeKey) {
 		}
 	}
 	r.infof("done: edge: key %s proven at %d endpoints", newFP, len(endpoints))
+
+	// A run stopped before the swap leaves the edge untouched: undo the key and stop.
+	if ctx.Err() != nil {
+		key.Wipe()
+		r.deleteNewKey(ctx, key.ID, newFP)
+		r.alertf("edge: the run was stopped before the swap; the new key %s was deleted, the edge was not touched", newFP)
+		return
+	}
+	// From the swap on, the run finishes what it started even when it is stopped: the
+	// confirmation or the rollback must not be cut short, or the edge could be left on
+	// an unconfirmed key.
+	ctx = context.WithoutCancel(ctx)
 
 	// Step 3: the swap, one call. The secret is not needed after it.
 	putErr := r.d.EdgeWriter.PutCredential(ctx, key)
