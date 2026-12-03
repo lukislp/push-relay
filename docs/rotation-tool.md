@@ -46,7 +46,7 @@ configuration error.
 
 | Environment | Scope | Source in the workflow |
 | --- | --- | --- |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | all | The OIDC login step with `AWS_ROTATION_ROLE_ARN`. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | all | The OIDC login step with the secret `AWS_ROTATION_ROLE_ARN`. |
 | `CLOUDFLARE_API_TOKEN` | `edge`, `all` | The environment secret, given to this one step only. |
 
 No other secret is read. No value is written to stdout, stderr, the summary file, `$GITHUB_ENV` or

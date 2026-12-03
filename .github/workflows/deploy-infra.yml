@@ -9,11 +9,15 @@ name: Deploy infra
 # reviewer's approval: the first approves the plan to be computed, the second
 # approves applying the saved plan after the reviewer has read it.
 #
+# Secrets that hold the AWS account id (the repository and its logs are public). They are secrets, not
+# variables, because GitHub prints a job's and a step's env and with values in the log header from the first
+# step on, before any ::add-mask:: step can run, and never masks a variable. A secret is masked from the
+# first line, including inside role ARNs:
+#   AWS_ACCOUNT_ID       repository secret; the 12-digit AWS account id (TF_VAR_account_id)
+#   AWS_DEPLOY_ROLE_ARN  environment secret of `production`; role created by the bootstrap (holds the id)
 # Environment variables (not secrets; nothing here is sensitive):
-#   AWS_DEPLOY_ROLE_ARN  role created by the bootstrap
 #   AWS_REGION           region of the state bucket
 #   TF_STATE_BUCKET      state bucket created by the bootstrap
-#   TF_VAR_account_id    AWS account id
 #   TF_VAR_profile_path, TF_VAR_public_host, TF_VAR_register_reserved_concurrency,
 #   TF_VAR_push_reserved_concurrency   per-app values (profile_path is where the profile lies in the
 #                                      package, for example /var/task/profiles/studyatrium.json;
@@ -69,7 +73,8 @@ jobs:
       id-token: write # request the OIDC token; grants no resource access by itself
     env:
       APP: ${{ inputs.app }}
-      TF_VAR_account_id: ${{ vars.TF_VAR_account_id }}
+      # A secret, so GitHub masks it in every log line from the first step on (a variable would be printed).
+      TF_VAR_account_id: ${{ secrets.AWS_ACCOUNT_ID }}
       TF_VAR_profile_path: ${{ vars.TF_VAR_profile_path }}
       TF_VAR_public_host: ${{ vars.TF_VAR_public_host }}
       TF_VAR_register_reserved_concurrency: ${{ vars.TF_VAR_register_reserved_concurrency }}
@@ -107,12 +112,27 @@ jobs:
             monitoring.eu-west-1.amazonaws.com:443
             sns.eu-central-1.amazonaws.com:443
             sns.eu-west-1.amazonaws.com:443
+      # The account id is not a secret for AWS, but this repository and its logs are public. Both values are
+      # GitHub secrets, so they are masked from the first line; the explicit mask stays as a second line of
+      # defence, and also covers the id inside a role ARN.
+      - name: Mask the account id
+        env:
+          ACCOUNT: ${{ secrets.AWS_ACCOUNT_ID }}
+          ROLE: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if [ -n "$ACCOUNT" ]; then
+            echo "::add-mask::$ACCOUNT"
+          fi
+          if [ -n "$ROLE" ]; then
+            echo "::add-mask::$(cut -d: -f5 <<<"$ROLE")"
+          fi
       - name: Refuse to run before the environment is configured
         env:
-          ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          ROLE: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           REGION: ${{ vars.AWS_REGION }}
           BUCKET: ${{ vars.TF_STATE_BUCKET }}
-          ACCOUNT: ${{ vars.TF_VAR_account_id }}
+          ACCOUNT: ${{ secrets.AWS_ACCOUNT_ID }}
           PROFILE_PATH: ${{ vars.TF_VAR_profile_path }}
           PUBLIC_HOST: ${{ vars.TF_VAR_public_host }}
         run: |
@@ -120,10 +140,18 @@ jobs:
           missing=0
           for name in ROLE REGION BUCKET ACCOUNT PROFILE_PATH PUBLIC_HOST; do
             if [ -z "${!name}" ]; then
-              echo "::error::environment variable for $name is not set in the production environment"
+              echo "::error::the value for $name is not set (ROLE and ACCOUNT are the secrets AWS_DEPLOY_ROLE_ARN in the production environment and AWS_ACCOUNT_ID in the repository; the others are variables of the production environment)"
               missing=1
             fi
           done
+          if [ -n "$ACCOUNT" ] && ! [[ "$ACCOUNT" =~ ^[0-9]{12}$ ]]; then
+            echo "::error::the secret AWS_ACCOUNT_ID must be the 12 digits of the AWS account id"
+            missing=1
+          fi
+          if [ -n "$ROLE" ] && ! [[ "$ROLE" =~ ^arn:aws:iam::[0-9]{12}:role/.+$ ]]; then
+            echo "::error::the secret AWS_DEPLOY_ROLE_ARN is not a role ARN"
+            missing=1
+          fi
           if ! [[ "$APP" =~ ^[a-z][a-z0-9-]{1,23}$ ]]; then
             echo "::error::app must be a lowercase identifier"
             missing=1
@@ -204,7 +232,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           role-session-name: deploy-infra-plan
 
@@ -241,7 +269,8 @@ jobs:
       id-token: write
     env:
       APP: ${{ inputs.app }}
-      TF_VAR_account_id: ${{ vars.TF_VAR_account_id }}
+      # A secret, so GitHub masks it in every log line from the first step on (a variable would be printed).
+      TF_VAR_account_id: ${{ secrets.AWS_ACCOUNT_ID }}
       TF_VAR_profile_path: ${{ vars.TF_VAR_profile_path }}
       TF_VAR_public_host: ${{ vars.TF_VAR_public_host }}
       TF_VAR_register_reserved_concurrency: ${{ vars.TF_VAR_register_reserved_concurrency }}
@@ -273,6 +302,19 @@ jobs:
             monitoring.eu-west-1.amazonaws.com:443
             sns.eu-central-1.amazonaws.com:443
             sns.eu-west-1.amazonaws.com:443
+      # See the plan job: a secret, masked by GitHub from the first line; the explicit mask is a second defence.
+      - name: Mask the account id
+        env:
+          ACCOUNT: ${{ secrets.AWS_ACCOUNT_ID }}
+          ROLE: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if [ -n "$ACCOUNT" ]; then
+            echo "::add-mask::$ACCOUNT"
+          fi
+          if [ -n "$ROLE" ]; then
+            echo "::add-mask::$(cut -d: -f5 <<<"$ROLE")"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -311,7 +353,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           role-session-name: deploy-infra-apply
       - name: Init

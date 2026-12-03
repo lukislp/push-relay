@@ -1,5 +1,5 @@
 output "deploy_role_arn" {
-  description = "Set as the environment variable AWS_DEPLOY_ROLE_ARN."
+  description = "Set as the environment secret AWS_DEPLOY_ROLE_ARN of the GitHub environment production (a secret: the ARN holds the account id)."
   value       = module.baseline.deploy_role_arn
 }
 
@@ -13,6 +13,6 @@ output "budget_name" {
   value       = module.baseline.budget_name
 }
 output "rotation_role_arns" {
-  description = "Set each as the environment variable AWS_ROTATION_ROLE_ARN of the GitHub environment rotation-APP."
+  description = "Set each as the environment secret AWS_ROTATION_ROLE_ARN of the GitHub environment rotation-APP (a secret: the ARN holds the account id)."
   value       = module.baseline.rotation_role_arns
 }
