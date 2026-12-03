@@ -267,8 +267,11 @@ text of the `cfworker` adapter: it arrives as `TokenState.RenewHint` and the pla
 5. The direct proof passes within 2 minutes of `CreateAccessKey`, at all four function URLs.
 6. The swap shows the new fingerprint on `/healthz` within 5 minutes, and the probe envelope gets
    `ticket_invalid` through the edge.
-7. A rollback to the previous Worker version restores the old secret (section 4.5, not verified).
-   The tool handles both outcomes. If secrets are not versioned, it keeps both keys and alerts.
+7. A rollback to the previous Worker version restores the old secret (section 4.5, verified on
+   2026-12-02: secrets are versioned with the deployment). The tool handles both outcomes. If a
+   rollback did not restore the old secret, it keeps both keys and alerts. After phase B has deleted the
+   old key, never roll the Worker back past the current secret version (see
+   `docs/ops/cloudflare-setup.md`, section 4).
 8. `GET /user/tokens/verify` works for the custom token, and the deployments API answers with the
    current version at 100 %.
 9. `GetAccessKeyLastUsed` of the old key stays within the new key's creation plus 1 hour on the

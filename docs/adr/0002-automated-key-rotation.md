@@ -333,11 +333,11 @@ is noted as an option rather than proposed.
 | Phase B, step 3 | the old key is inactive and the edge fails | Reactivate the old key (automatic, seconds) |
 | Anything else | unchanged | Alert. The owner follows `docs/ops/cloudflare-setup.md`, section 6, by hand. |
 
-Not verified: that a rollback to the previous Worker version restores the previous secret values, that
-is, that secrets belong to a version. The first run (section 9) tests this on purpose, while the old key
-is still active. If secrets turn out not to be versioned, step 4's rollback becomes "reactivate nothing,
-alert". The old key is still active and the Worker is on the new key, which the direct proof showed to
-work, so the edge keeps working. The owner then looks into it.
+Verified on 2026-12-02 in a live rotation test: a rollback to the previous Worker version restores the
+previous secret values, that is, secrets belong to a version. A later deploy (or a rollback forward)
+brings the newer value back. This is why the rollback of phase A is only valid while the old key is
+active. After phase B has deleted it, a rollback to a deployment that carries the old key breaks the
+edge, so recovery there goes forward (redeploy, put the secret again), never back.
 
 ## 5. Workflow and tool
 

@@ -26,6 +26,11 @@ command line):
 | `AWS_SESSION_TOKEN` | Only with the legacy pair and temporary credentials. Refused next to `AWS_CREDENTIALS`. | Not needed. |
 | `RATE_LIMIT_KEY_SECRET` | Key of the HMAC-SHA-256 that turns a client IP or a server id into the opaque key of the Rate Limiting binding (at least 32 characters). | The Worker throws a `ConfigError` naming the secret and serves nothing (fail closed). It never falls back to raw keys. |
 
+Secrets are versioned together with the Worker deployment: `wrangler rollback` restores the earlier
+secret values too, so it can bring back an old `AWS_CREDENTIALS` whose access key is already deleted. After
+that key is gone, redeploy forward and put the secret again instead of rolling back
+([docs/ops/cloudflare-setup.md](../docs/ops/cloudflare-setup.md), section 4).
+
 `RATE_LIMIT_KEY_SECRET` exists so that Cloudflare's rate limiting service never receives a raw client
 address or server id. **Rotating it only resets the counters**: every key changes, so each bucket
 starts empty for one window. Nothing else depends on it. Details and deploy order:
