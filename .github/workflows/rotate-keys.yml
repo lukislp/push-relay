@@ -14,11 +14,13 @@ name: Rotate keys
 #   ROTATION_SCHEDULE_ENABLED  `true` lets the schedule act; anything else skips scheduled runs
 #   ROTATION_APPS              JSON list of app ids for scheduled runs, for example ["studyatrium"]
 # Environment `rotation-<app>` (only `main` may use it, no required reviewer: ADR 0002, decision 3):
-#   variables  AWS_ROTATION_ROLE_ARN   role created by the bootstrap (output rotation_role_arns)
-#              CLOUDFLARE_ACCOUNT_ID   account of the edge Worker
+#   variables  CLOUDFLARE_ACCOUNT_ID   account of the edge Worker
 #              EDGE_WORKER_NAME        for example push-relay-edge-studyatrium
 #              EDGE_HOST               public host of the edge, for example push.studyatrium.app
-#   secret     CLOUDFLARE_API_TOKEN    custom token, Account, Workers Scripts, Edit; only the rotate step
+#   secrets    AWS_ROTATION_ROLE_ARN   role created by the bootstrap (output rotation_role_arns). A secret, not a
+#                                      variable: the ARN holds the AWS account id, which must not reach the
+#                                      public logs (GitHub prints a variable in step headers, never masked)
+#              CLOUDFLARE_API_TOKEN    custom token, Account, Workers Scripts, Edit; only the rotate step
 #                                      gets it, and only for the scopes edge and all
 # The repository and its logs are public: the tool prints no key value, and this file uploads no
 # artifact, enables no shell trace and writes nothing to GITHUB_ENV (tools/rotateworkflow tests it).
@@ -144,7 +146,9 @@ jobs:
       SCOPE: ${{ inputs.scope || 'all' }}
       FORCE: ${{ inputs.force || 'none' }}
       LEAD_HOURS: ${{ inputs.lead_hours || '72' }}
-      ROLE_ARN: ${{ vars.AWS_ROTATION_ROLE_ARN }}
+      # A secret, not a variable: the ARN holds the AWS account id, and GitHub prints a job's env in every step
+      # header from the first step on. A secret is masked from the first line, a variable never is.
+      ROLE_ARN: ${{ secrets.AWS_ROTATION_ROLE_ARN }}
       CF_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       WORKER_NAME: ${{ vars.EDGE_WORKER_NAME }}
       EDGE_HOST: ${{ vars.EDGE_HOST }}
@@ -179,6 +183,15 @@ jobs:
             api.cloudflare.com:443
             ${{ vars.EDGE_HOST }}:443
 
+      # The AWS account id is not a secret for AWS, but this repository and its logs are public. The role ARN
+      # is a secret and so masked as a whole; this also masks the bare account id (tool output names it).
+      - name: Mask the account id
+        run: |
+          set -euo pipefail
+          if [ -n "$ROLE_ARN" ]; then
+            echo "::add-mask::$(cut -d: -f5 <<<"$ROLE_ARN")"
+          fi
+
       # Everything that can be checked without a credential is checked first, before the OIDC login,
       # so a run that is not set up fails here and has done nothing.
       - name: Refuse to run before the environment is configured
@@ -195,7 +208,7 @@ jobs:
           if ! [[ "$LEAD_HOURS" =~ ^[0-9]{1,3}$ ]] || [ "$((10#$LEAD_HOURS))" -lt 2 ] || [ "$((10#$LEAD_HOURS))" -gt 720 ]; then
             fail "lead_hours must be a whole number from 2 to 720"
           fi
-          if [ -z "$ROLE_ARN" ]; then fail "variable AWS_ROTATION_ROLE_ARN is not set in the rotation-$APP environment"; fi
+          if [ -z "$ROLE_ARN" ]; then fail "secret AWS_ROTATION_ROLE_ARN is not set in the rotation-$APP environment"; fi
           if [ -z "$EDGE_HOST" ]; then fail "variable EDGE_HOST is not set in the rotation-$APP environment"; fi
           if [ "$SCOPE" != relay ]; then
             if [ -z "$CF_ACCOUNT_ID" ]; then fail "variable CLOUDFLARE_ACCOUNT_ID is not set in the rotation-$APP environment"; fi
@@ -238,7 +251,7 @@ jobs:
         id: aws
         uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
-          role-to-assume: ${{ vars.AWS_ROTATION_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_ROTATION_ROLE_ARN }}
           aws-region: eu-central-1
           role-session-name: rotate-keys
 

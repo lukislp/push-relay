@@ -76,7 +76,7 @@ func TestGuards(t *testing.T) {
 		"github.repository == 'lukislp/push-relay'",
 		"id-token: write",
 		"egress-policy: block",
-		"role-to-assume: ${{ vars.AWS_ROTATION_ROLE_ARN }}",
+		"role-to-assume: ${{ secrets.AWS_ROTATION_ROLE_ARN }}",
 		"-dry-run=\"$DRY_RUN\"",
 	} {
 		if !strings.Contains(src, want) {
@@ -97,6 +97,24 @@ func TestSecretsStayInTheirSteps(t *testing.T) {
 	}
 	if strings.Contains(src, "secrets: inherit") {
 		t.Error("secrets must not be inherited")
+	}
+	// The workflow reads exactly two secrets and nothing else. The role ARN holds the AWS account id, so it
+	// is a secret (GitHub masks it from the first log line; a variable would be printed in the step
+	// headers of this public repository's logs) and may only be the job env and the OIDC login.
+	allowed := map[string]bool{"CLOUDFLARE_API_TOKEN": true, "AWS_ROTATION_ROLE_ARN": true}
+	for _, m := range regexp.MustCompile(`secrets\.([A-Za-z0-9_]+)`).FindAllStringSubmatch(src, -1) {
+		if !allowed[m[1]] {
+			t.Errorf("rotate-keys.yml reads the unexpected secret %q", m[1])
+		}
+	}
+	if n := strings.Count(src, "secrets.AWS_ROTATION_ROLE_ARN"); n != 2 {
+		t.Errorf("secrets.AWS_ROTATION_ROLE_ARN appears %d times, want 2 (job env, OIDC login)", n)
+	}
+	// The role ARN and the account id must never come from a variable: variables are not masked.
+	for _, bad := range []string{"vars.AWS_ROTATION_ROLE_ARN", "vars.AWS_ACCOUNT_ID", "vars.TF_VAR_account_id"} {
+		if strings.Contains(src, bad) {
+			t.Errorf("rotate-keys.yml must not read %q: variables are never masked", bad)
+		}
 	}
 	// GITHUB_OUTPUT only in the prepare job (the app list), never in the rotate job.
 	_, rotate, ok := strings.Cut(src, "\n  rotate:\n")

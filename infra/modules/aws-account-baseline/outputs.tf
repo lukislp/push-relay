@@ -1,5 +1,5 @@
 output "deploy_role_arn" {
-  description = "ARN of the role GitHub Actions assumes. Store it as the environment variable AWS_DEPLOY_ROLE_ARN."
+  description = "ARN of the role GitHub Actions assumes. Store it as the environment secret AWS_DEPLOY_ROLE_ARN (a secret: the ARN holds the account id)."
   value       = aws_iam_role.deploy.arn
 }
 
@@ -28,6 +28,6 @@ output "edge_boundary_arn" {
   value       = aws_iam_policy.edge_boundary.arn
 }
 output "rotation_role_arns" {
-  description = "ARN of the key rotation role of each app in rotation_apps. Store each one as the environment variable AWS_ROTATION_ROLE_ARN of the GitHub environment rotation-APP."
+  description = "ARN of the key rotation role of each app in rotation_apps. Store each one as the environment secret AWS_ROTATION_ROLE_ARN of the GitHub environment rotation-APP (a secret: the ARN holds the account id)."
   value       = { for app, role in aws_iam_role.rotate : app => role.arn }
 }

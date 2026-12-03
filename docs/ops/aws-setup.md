@@ -338,11 +338,15 @@ JSON
 gh api -X POST repos/lukislp/push-relay/environments/production/deployment-branch-policies \
   -f name=main -f type=branch
 
+# Secrets that hold the account id (see "Why the account id and the role ARNs are secrets" below).
+# The role ARN is an environment secret (from the bootstrap output deploy_role_arn); the account id is a
+# repository secret. Neither prompt shows the value you type.
+gh secret set AWS_DEPLOY_ROLE_ARN --env production
+gh secret set AWS_ACCOUNT_ID
+
 # Variables (not secrets: none of these is sensitive).
-gh variable set AWS_DEPLOY_ROLE_ARN --env production --body "<deploy_role_arn>"
 gh variable set AWS_REGION          --env production --body "eu-central-1"
 gh variable set TF_STATE_BUCKET     --env production --body "<state_bucket>"
-gh variable set TF_VAR_account_id   --env production --body "<12-digit account id>"
 # Where the profile lies in the package: the build stores profiles/<APP>.json, and a Lambda package is
 # unpacked to /var/task, so the function reads it from there.
 gh variable set TF_VAR_profile_path --env production --body "/var/task/profiles/<APP>.json"
@@ -354,7 +358,44 @@ gh variable set TF_VAR_push_reserved_concurrency     --env production --body "5"
 ```
 
 The pipeline authenticates through OIDC only; AWS credentials are never stored. Until these
-variables exist, the workflow stops at its first step.
+variables and secrets exist, the workflow stops at its first steps.
+
+### Why the account id and the role ARNs are secrets
+
+AWS does not count the account id as a secret, but this repository and its Actions logs are public. GitHub
+prints a job's and a step's `env` and `with` values in the log header from the first step on, before any
+`::add-mask::` step can run, and it never masks a variable. The first runs showed the account id in clear text
+(inside the role ARNs and as `TF_VAR_account_id`). A secret is masked in every log line from the start, so
+`AWS_ACCOUNT_ID`, `AWS_DEPLOY_ROLE_ARN` (section 6) and `AWS_ROTATION_ROLE_ARN` (section 9) are secrets. The
+workflows keep an explicit mask step and the shape checks (12 digits, role ARN) as a second line of defence.
+
+Migrating from variables, in Windows PowerShell 5.1 (run from a checkout of the repository, with `gh` signed in as the
+owner; the commands copy each value from the old variable to the new secret without printing it, then
+delete the variable):
+
+```powershell
+$repo = "lukislp/push-relay"
+
+# Repository secret AWS_ACCOUNT_ID, from the environment variable TF_VAR_account_id of production.
+$id = gh variable get TF_VAR_account_id --env production -R $repo
+gh secret set AWS_ACCOUNT_ID -R $repo --body $id
+gh variable delete TF_VAR_account_id --env production -R $repo
+
+# Environment secret AWS_DEPLOY_ROLE_ARN of production, from the variable of the same name.
+$arn = gh variable get AWS_DEPLOY_ROLE_ARN --env production -R $repo
+gh secret set AWS_DEPLOY_ROLE_ARN --env production -R $repo --body $arn
+gh variable delete AWS_DEPLOY_ROLE_ARN --env production -R $repo
+
+# Environment secret AWS_ROTATION_ROLE_ARN of each rotation-APP environment (here studyatrium).
+$arn = gh variable get AWS_ROTATION_ROLE_ARN --env rotation-studyatrium -R $repo
+gh secret set AWS_ROTATION_ROLE_ARN --env rotation-studyatrium -R $repo --body $arn
+gh variable delete AWS_ROTATION_ROLE_ARN --env rotation-studyatrium -R $repo
+```
+
+If the account id was also set as a repository variable `TF_VAR_account_id` or `AWS_ACCOUNT_ID`, delete that
+too (`gh variable delete NAME -R $repo`). Check the result with `gh secret list -R $repo` (repository) and
+`gh secret list --env production -R $repo`. If an earlier run printed the id, delete the logs of that run
+(`gh run delete <run id> -R $repo`).
 
 One **optional environment variable** also publishes the dashboard under the name `CloudWatch-Default`, which
 the CloudWatch console shows on its Overview home page. CloudWatch allows only one dashboard of that name per
@@ -633,11 +674,13 @@ role is denied every change to the rotation role.
      -f name=main -f type=branch
    ```
 
-3. **Set the environment variable** for the role. `rotation_role_arns` is a map; take the entry of the app:
+3. **Set the environment secret** for the role. It is a secret, not a variable, because the ARN holds the
+   account id (section 6, "Why the account id and the role ARNs are secrets"). `rotation_role_arns` is a map;
+   take the entry of the app:
 
-   ```sh
-   gh variable set AWS_ROTATION_ROLE_ARN --env rotation-studyatrium \
-     --body "$(cd infra/bootstrap && tofu output -json rotation_role_arns | jq -r '.studyatrium')"
+   ```powershell
+   $arns = tofu -chdir=infra/bootstrap output -json rotation_role_arns | ConvertFrom-Json
+   gh secret set AWS_ROTATION_ROLE_ARN --env rotation-studyatrium --body $arns.studyatrium
    ```
 
 4. **Create the Cloudflare API token** (My Profile, API Tokens, Create Custom Token): name
@@ -660,7 +703,7 @@ role is denied every change to the rotation role.
 
    | Name | Where | Meaning |
    | --- | --- | --- |
-   | `AWS_ROTATION_ROLE_ARN` | environment variable | the role of step 3 |
+   | `AWS_ROTATION_ROLE_ARN` | environment secret | the role of step 3 |
    | `CLOUDFLARE_ACCOUNT_ID` | environment variable | the account of the edge Worker |
    | `EDGE_WORKER_NAME` | environment variable | the Worker, `push-relay-edge-APP` |
    | `EDGE_HOST` | environment variable | the edge's public host, lower case, no scheme |
@@ -669,7 +712,7 @@ role is denied every change to the rotation role.
    | `ROTATION_SCHEDULE_ENABLED` | repository variable | `true` lets the schedule act; keep `false` until the first run is done |
 
    The workflow refuses to start, before it signs in to AWS, when a variable or the secret it needs is
-   missing. `CLOUDFLARE_ACCOUNT_ID`, `EDGE_WORKER_NAME` and the secret are only needed for the scopes `edge`
+   missing. `CLOUDFLARE_ACCOUNT_ID`, `EDGE_WORKER_NAME` and `CLOUDFLARE_API_TOKEN` are only needed for the scopes `edge`
    and `all`.
 
 6. **Alerts by e-mail** reach you only when the alarm topic exists, that is, when `ALARM_EMAIL` is set and both
