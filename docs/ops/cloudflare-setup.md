@@ -157,8 +157,21 @@ working at every step:
 5. If step 1 used a **new** key, delete the old access key in AWS afterwards (section 6, step 4).
 
 If something goes wrong after step 2, the legacy pair is still set until step 4, so putting the previous code
-back with `wrangler deploy` from the previous commit works again. (Whether `wrangler rollback` also restores
-secret values is not verified, ADR 0002 section 4.5; do not rely on it.)
+back with `wrangler deploy` from the previous commit works again. `wrangler rollback` works too, but read the
+paragraph below first: it restores secret values as well.
+
+**Secrets are versioned with the Worker deployment.** Verified in a live rotation test on 2026-12-02:
+`wrangler rollback` to an earlier deployment restored the earlier value of `AWS_CREDENTIALS` (`/healthz`
+showed the earlier `credential` fingerprint again), and a later `wrangler deploy` (or a rollback forward)
+brought the newer value back. So a rollback of the Worker can silently bring back an old credential:
+
+- **Before the old AWS access key is deleted** (the rotation's phase B, or step 4 of section 6), a rollback
+  is a valid fast undo. Check `credential` on `/healthz` afterwards.
+- **After the old key is deleted**, never roll the Worker back past the current secret version. A rollback
+  to a deployment that carries the deleted key makes every SigV4 call fail, and the edge answers with 5xx.
+  Redeploy forward instead (`wrangler deploy`), and put the current secret again if `/healthz` shows a
+  different `credential` than the key in use.
+- Deleting the old key therefore also closes the way back to every deployment that still carries it.
 
 The fingerprint is the first 8 characters of `base64url(SHA-256(access key id))`. It identifies which of the
 user's access keys the Worker signs with and is not secret: it is public in `/healthz`, and it cannot be turned
@@ -220,7 +233,9 @@ can hold two access keys):
    uses the legacy pair needs the switch of section 4 first.)
 3. Check `https://push.example.test/healthz` (both regions `ok`, and `credential` is the fingerprint of the
    new key id) and push once from the test server.
-4. Delete the old key in AWS. An old key that stays valid is the only risk of this procedure.
+4. Delete the old key in AWS. An old key that stays valid is the only risk of this procedure. Once it is
+   deleted, do not `wrangler rollback` the Worker to a deployment from before step 2: secrets are versioned
+   with the deployment, so that would bring the deleted key back (section 4).
 
 If a key leaked: delete it first, then create and set the new one; pushes fail with `unavailable`
 until the secret is set.
