@@ -66,13 +66,16 @@ var ErrNoKeys = errors.New("ports: no keys of this type")
 // caller owns the returned bytes. An implementation:
 //
 //   - validates what it returns and never includes key bytes in an error;
-//   - never logs key material, key ids included in a request path;
+//   - never logs key material or key ids;
 //   - returns an error wrapping ErrNoKeys when it holds no key of the type, and
 //     an empty map is never a successful answer;
 //   - is safe for concurrent use.
 //
 // Which kid signs is not the source's business: the application layer picks the
-// highest kid in byte order (the rotation rule of the runbook) and accepts all of them.
+// highest activated kid (a kid carries its activation date, see core.ParseKID; one
+// that is not yet active is accepted but does not sign) and accepts all of them.
+// The provider key types are the exception: the gateway picks the highest kid in
+// byte order.
 type KeySource interface {
 	// Keys returns the keys of keyType.
 	Keys(ctx context.Context, keyType string) (map[string][]byte, error)

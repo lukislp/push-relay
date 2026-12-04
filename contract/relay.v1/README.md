@@ -64,7 +64,7 @@ bytes. Nobody re-serialises JSON before signing or hashing. A client signs the b
 | `kid` of a key ring (tickets, challenges, device references) | 1 to 16 characters of `A-Z a-z 0-9 _ -`. No dot. |
 | `kid` of a content key | 1 to 32 characters of the same set. The app chooses it (section 9). |
 | `server_id` | `b64(SHA-256(server public key))`: 43 characters. |
-| push token (device or Live Activity) | hexadecimal, an even number of characters, 32 to 200 (16 to 100 bytes); lower case when stored. |
+| push token | hexadecimal, an even number of characters; lower case when stored. A device token has 32 to 200 characters (16 to 100 bytes), a Live Activity token 32 to 256 (section 6.3). |
 | `id` of an envelope | `b64` of exactly 16 bytes: 22 characters. |
 | opaque `collapse`, `group` | `b64` of 1 to 32 bytes: 2 to 43 characters. |
 

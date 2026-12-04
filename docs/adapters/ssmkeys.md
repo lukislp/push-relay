@@ -6,8 +6,10 @@ the naming scheme and the commands that place the keys are in
 [the AWS runbook](../ops/aws-setup.md), section 4; the roles that may read them are in
 [`infra/README.md`](../../infra/README.md) and `infra/modules/aws-lambda-instance`.
 
-Status: **written and tested against a local fake of the service; never run against AWS**. The
-last section lists what the first real run has to confirm.
+Status: tested against a local fake of the service. The deployed functions read their keys through it
+from the real Parameter Store (README, "Status"), so it has run against AWS; that was a manual check, and
+no test in this repository repeats it. The points marked "Not verified" below were not individually
+confirmed or recorded, so they stay open until they are.
 
 ## What it is, and what it is not
 
@@ -238,8 +240,9 @@ either.
 
 ## What is not verified
 
-Nothing here ran against AWS. See the pull request for the list. In short, a first real run must
-confirm the points marked "Not verified" above, the exact error codes and statuses the live service
-returns for each failure, that a path without a trailing slash is accepted with `Recursive: false`,
-that the credential variables look as accepted by the loose patterns, and that no variable changes
-inside a running environment (or that it does, and the next call picks it up).
+No automated test of this adapter runs against AWS. The deployed stack works, so the main path
+(a path without a trailing slash with `Recursive: false`, the decrypt through Systems Manager, the
+credential variables) has run for real. What was not recorded, and stays open: the points marked
+"Not verified" above, the exact error codes and statuses the live service returns for each failure,
+and whether a variable changes inside a running environment (the adapter reads them again on every
+request, so it is correct either way).
