@@ -83,6 +83,22 @@ func TestParseAlert(t *testing.T) {
 	}
 }
 
+// A cancelled run (and a timeout) gets its own fixed text; any other outcome is refused.
+func TestParseAlertOutcome(t *testing.T) {
+	ok := []string{"-app", "studyatrium", "-alarm-topic-arn", "arn:aws:sns:eu-central-1:123456789012:push-relay-studyatrium-alarms", "-run-url", "https://github.com/lukislp/push-relay/actions/runs/123"}
+	cfg, err := parseAlert(append([]string{"-outcome", "cancelled"}, ok...), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject, message := alertText(cfg)
+	if message != "key rotation for studyatrium was cancelled in run https://github.com/lukislp/push-relay/actions/runs/123" || !strings.Contains(subject, "was cancelled") {
+		t.Fatalf("alert text: %q %q", subject, message)
+	}
+	if _, err := parseAlert(append([]string{"-outcome", "<script>"}, ok...), io.Discard); err == nil {
+		t.Error("an unknown outcome was accepted")
+	}
+}
+
 func TestUsage(t *testing.T) {
 	var stderr bytes.Buffer
 	for _, args := range [][]string{nil, {"rotate-everything"}, {"run", "-scope", "x"}, {"alert"}} {

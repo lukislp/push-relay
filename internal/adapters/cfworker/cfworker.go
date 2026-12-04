@@ -265,8 +265,17 @@ func (w *Worker) Secrets(ctx context.Context) (rotation.SecretState, error) {
 		return rotation.SecretState{}, err
 	}
 	state.DeployedIsLatest = derr == nil && deployed == latest
+	state.LatestHint = LatestHint
 	return state, nil
 }
+
+// LatestHint tells a person how to make the intended Worker version the latest one
+// again after a rollback (audit findings F-05, F-06). It is the adapter's text: it names
+// the provider, its command and the runbook.
+const LatestHint = "Do not run wrangler deploy yet: it would bring the latest version back, with a credential that may name a deleted key. " +
+	"First put a working credential again with wrangler secret put AWS_CREDENTIALS (a new access key if the old secret is gone), " +
+	"then deploy the version you want with wrangler deploy, and check /healthz " +
+	"(docs/ops/cloudflare-setup.md, section 4, on rollbacks and docs/rotation-tool.md)."
 
 // LatestVersion returns the id of the Worker's newest version (the highest version
 // number), from the versions list (read-only, within Workers Scripts Edit).

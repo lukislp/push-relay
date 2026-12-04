@@ -370,3 +370,61 @@ func TestDecisionStrings(t *testing.T) {
 		}
 	}
 }
+
+// TestLatestGuard pins audit findings F-05 and F-06: a deployment that is not the latest
+// version raises an alert in every state, and holds phase A and B, which deploy the
+// latest version. An unobserved deployment (Checked false) is not judged.
+func TestLatestGuard(t *testing.T) {
+	p := DefaultPolicy()
+	const oldID, newID = "AKIDEXAMPLE0000000", "AKIDEXAMPLE0000001"
+	token := TokenState{Checked: true, Active: true, Expires: now.Add(200 * day)}
+	aged := key(oldID, true, now.Add(-90*day))
+	young := key(oldID, true, now.Add(-30*day))
+	notLatest := SecretState{Checked: true, DeployedIsLatest: false, LatestHint: "Make it the latest: do-this"}
+	latest := SecretState{Checked: true, DeployedIsLatest: true}
+
+	tests := []struct {
+		name      string
+		keys      []EdgeKey
+		health    EdgeHealth
+		secrets   SecretState
+		force     bool
+		want      EdgeDecision
+		wantAlert bool
+	}{
+		{"phase A due, deployed is the latest", []EdgeKey{aged}, healthy(oldID), latest, false, EdgePhaseA, false},
+		{"phase A due, not the latest: hold", []EdgeKey{aged}, healthy(oldID), notLatest, false, EdgeHold, true},
+		{"phase A forced, not the latest: hold", []EdgeKey{young}, healthy(oldID), notLatest, true, EdgeHold, true},
+		{"phase A due, deployment not observed: judged by the other rules", []EdgeKey{aged}, healthy(oldID), SecretState{}, false, EdgePhaseA, false},
+		{"nothing due, not the latest: still an alert", []EdgeKey{young}, healthy(oldID), notLatest, false, EdgeNothing, true},
+		{
+			"phase B due, not the latest: hold",
+			[]EdgeKey{aged, key(newID, true, now.Add(-24*time.Hour))}, healthy(newID), notLatest, false, EdgeHold, true,
+		},
+		{
+			"phase B due, the latest: go on",
+			[]EdgeKey{aged, key(newID, true, now.Add(-24*time.Hour))}, healthy(newID), latest, false, EdgePhaseB, false,
+		},
+	}
+	for _, tt := range tests {
+		plan := PlanEdge(EdgeObservation{Keys: tt.keys, Health: tt.health, Token: token, Secrets: tt.secrets}, now, p, tt.force)
+		if plan.Decision != tt.want {
+			t.Errorf("%s: decision %v, want %v", tt.name, plan.Decision, tt.want)
+		}
+		var alerts []string
+		for _, f := range plan.Findings {
+			if f.Severity == Alert {
+				alerts = append(alerts, f.Text)
+			}
+		}
+		if (len(alerts) > 0) != tt.wantAlert {
+			t.Errorf("%s: alerts %v, want alert %v", tt.name, alerts, tt.wantAlert)
+		}
+		if tt.wantAlert && !strings.Contains(strings.Join(alerts, "\n"), "do-this") {
+			t.Errorf("%s: the adapter's hint is missing from %v", tt.name, alerts)
+		}
+	}
+	if plan := PlanEdge(EdgeObservation{Keys: []EdgeKey{young}, Health: healthy(oldID), Token: token, Secrets: notLatest}, now, p, false); plan.CleanupLegacy {
+		t.Error("the legacy pair may not be deleted while the deployment is not the latest")
+	}
+}

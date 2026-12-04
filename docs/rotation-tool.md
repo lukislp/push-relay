@@ -59,9 +59,11 @@ No other secret is read. No value is written to stdout, stderr, the summary file
 | `-app` | The app id. |
 | `-alarm-topic-arn` | `arn:aws:sns:eu-central-1:ACCOUNT:push-relay-APP-alarms`. The account comes from `AWS_ROTATION_ROLE_ARN`. |
 | `-run-url` | `${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}` |
+| `-outcome` | `failed` (default) or `cancelled`; a timeout counts as cancelled. Only the verb of the text differs. |
 
-It publishes the fixed text "key rotation for APP failed in run RUN_URL", and nothing else. A missing
-topic (no `ALARM_EMAIL`) is reported and exits `0`. The workflow calls it in an `if: failure()` step.
+It publishes the fixed text "key rotation for APP failed in run RUN_URL" (or "was cancelled in run"), and
+nothing else. A missing topic (no `ALARM_EMAIL`) is reported and exits `0`. The workflow calls it in an
+`if: (failure() || cancelled())` step that needs a good AWS login.
 
 ### Proposed workflow step (PR 5)
 
@@ -101,10 +103,25 @@ also when it was stopped. A dry run takes no lock. The lock is the String parame
 - A dry run takes no lock, but reports its state: free, held by whom and since when, or stale with
   the removal command.
 
-**Never cancel an acting run.** A cancel during phase A runs the confirmation or the rollback to its
-end, which can take minutes. GitHub then usually kills the job, and a killed job leaks the lock: the
-next run stops with the stale-lock alert until a person removes it. Let an acting run finish. The
-runbook of the workflow PR (ADR section 10, PR 5) must repeat this rule.
+**Do not cancel an acting run, but a cancel is handled.** The workflow `exec`s the tool, so the tool is the
+process the runner signals (without `exec`, bash would take the signal and the tool would be killed ten
+seconds later, with no cleanup: audit finding F-07). The runner sends SIGINT, waits about 7.5 seconds,
+sends SIGTERM, waits about 2.5 seconds and kills. The tool treats SIGINT and SIGTERM alike: the run's
+context is cancelled, and the cleanup has to fit in those ten seconds:
+
+- before the swap, the new key is deleted and the edge is not touched;
+- a relay kid written to one region is deleted again, on a context that ignores the cancel, and no
+  further step is begun;
+- from the swap on, the confirmation or the rollback goes on, but for at most `Timing.Grace` (5 seconds);
+  then the run ends, **releases the lock**, and the next run decides again on what it observes (the edge
+  is `ok` on one of the two keys, or the next run holds with an alert);
+- the lock release itself ignores the cancel and is the last thing done.
+
+A tool that is killed anyway (the runner dies, the 30-minute timeout runs out in the middle of a
+confirmation) leaves the lock behind. The next runs stop with the stale-lock alert, which now says that the
+killed run may have left a relay kid in one region only or a second edge key, and by when to remove the
+lock (the lead time minus one hour, 71 hours for the scheduled 72): a kid in one region is repaired only
+while its activation is more than an hour away.
 
 The lock works outside the workflow's `concurrency` group too, for example for a run started by hand
 from another branch or a second workflow. It needs no new IAM permission: its name lies inside the
@@ -162,13 +179,31 @@ an alert.
 Rollbacks follow section 4.5. After a redeploy, the new key is deleted only when the edge is `ok` on
 the old fingerprint again. Otherwise both keys stay and the run alerts.
 
-Stopping the run (SIGTERM) depends on when it happens:
+Stopping the run (SIGINT or SIGTERM) depends on when it happens:
 
 - **Before the swap:** the new key is deleted and the edge is never touched.
-- **From the swap on:** the confirmation or the rollback runs to its end on a context that ignores
-  the cancellation.
+- **From the swap on:** the confirmation or the rollback runs on a context that ignores the
+  cancellation, for at most the grace period of 5 seconds in real time. After that it ends too, and the run
+  gives its lock back.
 
-The deletes of new keys, the reactivation of an old key and the lock release do the same.
+The deletes of new keys, the reactivation of an old key and the lock release ignore the cancellation.
+
+**The deployed version must be the latest (audit findings F-05 and F-06).** Storing the credential, and
+deleting a secret, build on the Worker's **latest** version and deploy it. The planner therefore looks at
+whether the version the edge serves is the latest one. When it is not (the owner rolled the Worker back, or
+phase A was rolled back and left a latest version that holds the deleted key):
+
+- every run raises an alert, dry runs too, whatever else is due; the alert says not to run `wrangler deploy`
+  and how to make the intended version the latest (the adapter's text, `cfworker.LatestHint`);
+- phase A and phase B are held: they change nothing. The old key stays active. The relay keys and the
+  deletion of a never-used newer key do not depend on the version and go on;
+- phase A reads the deployment again right before it creates a key, because the plan may be minutes old.
+
+After a rolled-back phase A the rollback's own alert says the same: the latest version still holds the
+credential of the deleted key, so do not deploy by hand. To clear it, put a working credential again
+(`wrangler secret put AWS_CREDENTIALS`, with a new access key if the old secret is gone) and deploy the
+version you want (`docs/ops/cloudflare-setup.md`, section 4). The next run then sees the deployed version as
+the latest, and the alert and the hold end.
 
 **What the proof through the edge covers.** The edge sends the challenge and the probe envelope to
 its primary region, and fails over to the secondary only when the primary does not answer. A
@@ -231,6 +266,27 @@ text of the `cfworker` adapter: it arrives as `TokenState.RenewHint` and the pla
 `internal/rotation` names no provider. The windows are `Policy.TokenWarning` (30 days) and `Policy.TokenAlert` (14 days);
 `Validate` requires `TokenAlert` to be positive and shorter than `TokenWarning`.
 
+## What alerts when
+
+Everything here is free: SNS e-mail is inside the free tier, GitHub's mail and annotations cost nothing, and
+the heartbeat is one `curl` to a monitor you already run (audit finding F-08). No paid AWS resource is added.
+
+| Case | SNS mail | GitHub failure mail | In the run | Else |
+| --- | --- | --- | --- | --- |
+| The tool raises an alert or crashes after the AWS login | yes | yes | alert annotation, summary | |
+| The run is cancelled or times out after the login | yes, "was cancelled" | no | summary | the lock is released if the tool stopped in time |
+| The run fails before the login (configuration check, checkout, setup, build, the login) | no: no credential yet | yes | the step "Say that no SNS alert was possible" adds an error annotation and a summary line | |
+| The run is cancelled before the login | no | no | the same step | nothing was changed, but a rotation day was missed |
+| The scheduled run never starts (switched off, or GitHub disabled it after 60 days of no repository activity) | no | no | no run exists | **heartbeat**: the monitor alerts after about 36 hours without a ping; the 100-day calendar reminder is the last backstop |
+| The last commit on `main` is 45 days old or more | no | no | a warning annotation in a green run | GitHub turns the schedule off at 60 days |
+| The relay keys are older than they should be | no | no | no age alert for relay keys, only for the edge key (an alert once it is older than the cadence plus 14 days) | known gap |
+
+The heartbeat (`Send the heartbeat` step) is optional. It runs only after a green run that acts, with the secret
+`ROTATION_HEARTBEAT_URL` and the variable `ROTATION_HEARTBEAT_HOST` of the rotation environment (see
+`docs/ops/aws-setup.md`, section 9). A run that raised an alert does not send it, so a rotation that fails every
+day also trips the monitor after a day and a half, in addition to the daily mail. The workflow stays inert
+without the two values. A scheduled workflow disabled by GitHub cannot ping, which is the point.
+
 ## Proposals (choices this PR made where the ADR leaves room)
 
 - **Masking:** the access key ids are masked, but the new secret is not passed to `::add-mask::`.
@@ -245,7 +301,7 @@ text of the `cfworker` adapter: it arrives as `TokenState.RenewHint` and the pla
 
   These copies live only in the process memory of a short-lived job and are never written anywhere.
   `ssmkeys` has the same limit.
-- **Alerting:** a separate `rotate alert` subcommand for the workflow's `if: failure()` step, not a
+- **Alerting:** a separate `rotate alert` subcommand for the workflow's `if: (failure() || cancelled())` step, not a
   publish inside `rotate run`. That way one failed job sends one alert, even when the tool itself
   crashed.
 - **Per-type blocking:** a partly written kid near its activation stops that key type only. The
