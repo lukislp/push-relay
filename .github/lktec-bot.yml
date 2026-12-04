@@ -8,7 +8,9 @@ modules:
     # patch, minor and digest updates are armed; manual leaves majors to a person.
     majors: manual
     # auto arms a pull request that changes .github/workflows/; manual leaves it to a person.
-    workflow-files: auto
+    # manual since the 2026-12-04 audit (F-01): rotate-keys runs daily without a reviewer with the
+    # rotation role and the Cloudflare token, so a person reviews every action update.
+    workflow-files: manual
     # How GitHub merges once the checks are green.
     method: squash
     # Merge a pull request GitHub refuses to arm because it is already mergeable (merge verb):
