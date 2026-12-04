@@ -163,6 +163,32 @@ tofu apply bootstrap.tfplan
 ```
 
 Read the plan first: only `aws_iam_role_policy.deploy` should change.
+
+**Re-apply after the deploy-role hardening of 2026-12-04 (audit finding F-04).** The change touches two
+resources in place: `aws_iam_role_policy.deploy` (the trust-policy and pass-role denies) and
+`aws_iam_policy.exec_boundary` (key reads only from a relay function, section "What the deploy role can and
+cannot do"). The plan should show exactly these two and nothing else. In Windows PowerShell 5.1, with the same
+tfvars file as before:
+
+```powershell
+Set-Location infra\bootstrap
+tofu init
+tofu plan -var-file=C:\path\outside\repo\bootstrap.tfvars -out=bootstrap.tfplan
+tofu apply bootstrap.tfplan
+```
+
+Then check that the relay still reads its keys. The functions hold their key rings for `RELAY_KEY_REFRESH`
+(10 minutes by default), so a refused read shows up only at the next refresh or cold start. Wait 11 minutes
+after the apply, then:
+
+```powershell
+$h = Invoke-RestMethod https://push.studyatrium.app/healthz
+$h | ConvertTo-Json -Depth 5
+```
+
+Both regions must say `ok`. If one does not, undo the boundary first: check out the previous commit of
+`infra/modules/aws-account-baseline`, run the same three commands, and report it. The edge's challenge
+request (`POST /v1/challenge`) is a second check: it fails when a function cannot read the challenge keys.
 ## 4. Keys into SSM Parameter Store (owner only)
 
 OpenTofu never sees a key. It only grants each function read access to its
@@ -708,6 +734,8 @@ role is denied every change to the rotation role.
    | `EDGE_WORKER_NAME` | environment variable | the Worker, `push-relay-edge-APP` |
    | `EDGE_HOST` | environment variable | the edge's public host, lower case, no scheme |
    | `CLOUDFLARE_API_TOKEN` | environment secret | the token of step 4; only the rotate step reads it |
+   | `ROTATION_HEARTBEAT_URL` | environment secret, optional | the monitor's push URL of step 7; only the heartbeat step reads it |
+   | `ROTATION_HEARTBEAT_HOST` | environment variable, optional | the monitor's host, for the egress allow-list |
    | `ROTATION_APPS` | repository variable | JSON list of app ids that scheduled runs rotate |
    | `ROTATION_SCHEDULE_ENABLED` | repository variable | `true` lets the schedule act; keep `false` until the first run is done |
 
@@ -717,9 +745,37 @@ role is denied every change to the rotation role.
 
 6. **Alerts by e-mail** reach you only when the alarm topic exists, that is, when `ALARM_EMAIL` is set and both
    subscriptions are confirmed (section 6). Without it the role's `sns:Publish` has no target, and only
-   GitHub's failure notification arrives.
+   GitHub's failure notification arrives. What alerts in which case:
 
-7. **The first observed run** is done together, with the edge deployed (ADR 0002, section 8, steps 5 and 6).
+   | The run | SNS mail | GitHub failure mail | Visible in the run |
+   | --- | --- | --- | --- |
+   | fails after the AWS login (the tool raised an alert, or crashed) | yes | yes | yes |
+   | is cancelled or times out after the login | yes ("was cancelled") | no | yes |
+   | fails before the login (configuration check, checkout, setup, build, the login itself) | no, no credential yet | yes | yes, an error annotation and the summary say so |
+   | is cancelled before the login | no | no | yes |
+   | never starts (the schedule was switched off, or GitHub disabled it after 60 quiet days) | no | no | no run at all: only the heartbeat of step 7 notices |
+   | is a dry run | no | yes, on a failure | yes |
+
+   A GitHub failure mail needs your own notification setting: *Settings, Notifications, Actions, Send
+   notifications for failed workflows only*, by e-mail.
+
+7. **Heartbeat (optional, recommended).** The only signal for a schedule that never starts is the absence of
+   something. After every successful acting run the workflow calls a URL of an external monitor with `curl`
+   (`Send the heartbeat` step); the monitor alerts when no call has come for about 36 hours (daily run plus
+   slack). It costs nothing on AWS. Create a push (heartbeat) monitor at the status page, with an interval of
+   24 hours and a grace of 12 hours, then set its URL as a secret and its host as a variable of each rotation
+   environment (the URL carries a token, the host is public and goes into the egress allow-list):
+
+   ```sh
+   gh secret set ROTATION_HEARTBEAT_URL --env rotation-studyatrium
+   gh variable set ROTATION_HEARTBEAT_HOST --env rotation-studyatrium --body "status.example.org"
+   ```
+
+   Without both, the step is skipped and the 100-day calendar reminder of step 8 is the only backstop. The
+   heartbeat is sent only by a run that acts (`dry_run: false`, or a scheduled run) and ends green, so a run
+   that raised an alert does not count as alive.
+
+8. **The first observed run** is done together, with the edge deployed (ADR 0002, section 8, steps 5 and 6).
    Dispatch *Rotate keys* from `main` in the Actions tab, or with `gh workflow run rotate-keys.yml`:
 
    1. `scope: all`, `dry_run: true` (the default), `force: none`; then again with `force: edge`, and with
@@ -730,9 +786,14 @@ role is denied every change to the rotation role.
       shortest lead the tool allows (2 hours). Rerun after the activation hour.
    4. Only after all of that, `gh variable set ROTATION_SCHEDULE_ENABLED --body true`.
 
-   Never cancel a run with `dry_run: false` while it acts. A cancel during the edge swap usually ends in a
-   kill, which leaves the run lock behind. The next runs then stop with an alert until the lock is removed
-   by hand, using the command the alert names (`docs/rotation-tool.md`).
+   Do not cancel a run with `dry_run: false` while it acts. The tool runs as the step's own process (`exec`)
+   and handles the runner's cancel signals: before the swap it deletes the new key, a half-staged kid is
+   undone, and the lock is released. From the swap on it needs more time than the runner allows after a
+   cancel (about ten seconds before a hard kill), so it ends its work after five seconds, releases the lock
+   and leaves the rest to the next run. That next run decides again from what it observes, but it may hold
+   with an alert first. A killed tool (a runner that dies, the 30-minute timeout) leaves the lock behind, and
+   the next runs then stop with an alert until the lock is removed by hand, using the command the alert names
+   (`docs/rotation-tool.md`). The alert says by when to remove it.
 
    Add a calendar reminder for 100 days: GitHub turns scheduled workflows off after 60 days without
    repository activity (ADR 0002, decision 8). Each run also warns in its job summary when the last commit on
@@ -761,15 +822,28 @@ workflow run cannot quietly remove the guards:
   reads and the decrypt through SSM, and denies log writes; the edge boundary
   allows nothing but the two invoke actions on `PREFIX-*` functions. It cannot
   remove or swap a boundary, and cannot attach managed policies at all.
+- It cannot rewrite the trust policy of any `PREFIX-*` role (`iam:UpdateAssumeRolePolicy` is denied), and
+  it cannot pass the deploy role or a rotation role to a function (`iam:PassRole` is denied on them).
+- **A role it creates with somebody else's trust policy reads no keys.** IAM has no condition key for the
+  trust policy of a new role, so the deploy role cannot be stopped from creating `PREFIX-x` that a foreign
+  account may assume. What stops the damage is the execution boundary: it allows `ssm:GetParametersByPath`
+  only when the request carries `lambda:SourceFunctionArn` of a `PREFIX-*` function, a key that exists only
+  when a function uses its own execution role credentials. A role assumed from outside Lambda gets
+  `AccessDenied` on every key read, whatever inline policy it carries (audit finding F-04, 2026-12-04).
+  The condition is the one place that relies on that key being present for the calls the functions make;
+  it was checked against the AWS documentation, not against the live account, so the re-apply in section 3
+  ends with a check that the relay still reads its keys.
 - It cannot create an access key, read the key parameters, decrypt through SSM,
   or create or switch a function URL to anything but `AWS_IAM`.
 - It cannot change a key rotation role (section 9), which is created by the bootstrap only.
 
 **What this does not stop, and cannot.** Whoever can deploy the relay's code
 can make that code read the keys: the functions are allowed to read them by
-design, and the pipeline decides which code runs there. The boundary limits
-which keys a function could read (its own instance's key types) and nothing
-else; it does not tell good code from bad. The real control is the protected
+design, and the pipeline decides which code runs there, and a function the
+deploy role creates with its own code and a `PREFIX-*` name runs inside the
+boundary like any other. The boundary limits which keys a function could read
+(its own instance's key types, and only from a function) and nothing else; it
+does not tell good code from bad. The real control is the protected
 `production` environment with a required reviewer who actually reads the plan
 and knows what is being deployed. The explicit Deny on reading key parameters
 protects against accidental exposure (state, plan output, logs), not against a
