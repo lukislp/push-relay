@@ -18,6 +18,9 @@ locals {
   exec_boundary_arn = "arn:aws:iam::${var.account_id}:policy/${var.name_prefix}-boundary-exec"
   edge_boundary_arn = "arn:aws:iam::${var.account_id}:policy/${var.name_prefix}-boundary-edge"
 
+  # Every relay function, in every region: PREFIX-APP-register and PREFIX-APP-push.
+  relay_function_arn_pattern = "arn:aws:lambda:*:${var.account_id}:function:${var.name_prefix}-*"
+
   key_path_arns = [
     "arn:aws:ssm:*:${var.account_id}:parameter${var.key_path_prefix}",
     "arn:aws:ssm:*:${var.account_id}:parameter${var.key_path_prefix}/*",
@@ -74,10 +77,20 @@ resource "aws_iam_policy" "exec_boundary" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid      = "ReadKeyParameters"
+        # Only with the credentials of a relay function. IAM has no condition key for the trust policy of
+        # a role, so the deploy role cannot be stopped from creating a push-relay-* role that somebody
+        # else may assume; what it can be stopped from is giving that role the keys. lambda:SourceFunctionArn is in
+        # the request only when a function uses its own execution role credentials, so a role assumed
+        # from outside Lambda reads nothing (audit finding F-04). A function the deploy role creates
+        # with its own code still runs inside this boundary; that remains the documented limit
+        # (docs/ops/aws-setup.md, "What a compromised deploy can do").
+        Sid      = "ReadKeyParametersFromARelayFunctionOnly"
         Effect   = "Allow"
         Action   = ["ssm:GetParametersByPath"] # the one call the key source makes (docs/adapters/ssmkeys.md)
         Resource = local.key_path_arns
+        Condition = {
+          ArnLike = { "lambda:SourceFunctionArn" = local.relay_function_arn_pattern }
+        }
       },
       {
         Sid      = "DecryptViaSsmForKeyParametersOnly"
@@ -188,9 +201,12 @@ resource "aws_iam_role_policy" "deploy" {
         ]
       },
       {
+        # No iam:UpdateAssumeRolePolicy: the trust of an execution role never changes after creation, and
+        # the condition key below is not supplied for that action anyway (audit finding I-08). It is denied
+        # outright further down, so a trust cannot be rewritten after the role exists.
         Sid      = "CreateOrChangeRolesOnlyWithTheExecutionBoundary"
         Effect   = "Allow"
-        Action   = ["iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:UpdateAssumeRolePolicy"]
+        Action   = ["iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy"]
         Resource = "arn:aws:iam::${var.account_id}:role/${var.name_prefix}-*"
         Condition = {
           StringEquals = { "iam:PermissionsBoundary" = local.exec_boundary_arn }
@@ -287,6 +303,22 @@ resource "aws_iam_role_policy" "deploy" {
           "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary",
         ]
         Resource = aws_iam_role.deploy.arn
+      },
+      {
+        # The deploy role could otherwise open any role of the prefix to a foreign principal. A new
+        # role's trust is set at creation; its boundary (above) is what keeps such a role away from keys.
+        Sid      = "DenyRewritingAnyTrustPolicy"
+        Effect   = "Deny"
+        Action   = ["iam:UpdateAssumeRolePolicy"]
+        Resource = "arn:aws:iam::${var.account_id}:role/${var.name_prefix}-*"
+      },
+      {
+        # Passing the deploy role or a rotation role to a function would run attacker code with their
+        # permissions. Only execution roles are passed.
+        Sid      = "DenyPassingThePipelineRoles"
+        Effect   = "Deny"
+        Action   = ["iam:PassRole"]
+        Resource = concat([aws_iam_role.deploy.arn], values(local.rotation_role_arns))
       },
       {
         Sid    = "DenyChangingTheGitHubOidcProvider"

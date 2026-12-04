@@ -71,6 +71,10 @@ type SecretState struct {
 	// version, the one Combined and Legacy describe. After a rollback the deployed
 	// version can be an older one that still signs with the legacy pair.
 	DeployedIsLatest bool
+	// LatestHint says how a person makes the intended version the latest one again.
+	// The adapter that observed the secrets supplies it (it names the provider and the
+	// commands); the planner only repeats it in the alert.
+	LatestHint string
 }
 
 // EdgeObservation is everything the edge state machine decides on.
@@ -131,7 +135,7 @@ type EdgePlan struct {
 
 // PlanEdge runs the state machine of section 4.2 on one observation. It is pure.
 func PlanEdge(obs EdgeObservation, now time.Time, p Policy, force bool) EdgePlan {
-	plan := edgeState(obs, now, p, force)
+	plan := latestGuard(edgeState(obs, now, p, force), obs.Secrets)
 	token := tokenFindings(obs.Token, now, p)
 	plan.Findings = append(plan.Findings, token...)
 	if !tokenUsable(obs.Token, now) {
@@ -142,6 +146,31 @@ func PlanEdge(obs EdgeObservation, now time.Time, p Policy, force bool) EdgePlan
 		plan.Decision = EdgeHold
 	}
 	plan.CleanupLegacy, plan.Findings = legacyCleanup(plan, obs, plan.Findings)
+	return plan
+}
+
+// latestGuard is the check on the deployed version (audit findings F-05, F-06). Storing
+// a credential and deleting a secret both build on the latest version and deploy it.
+// While the edge serves an older version (a rollback) a swap would therefore bring the
+// latest version's code back, unreviewed, and after a rolled-back phase A the latest
+// version holds a credential that names a deleted key. So an observed deployment that is
+// not the latest raises an alert on every run, and phase A and phase B change nothing
+// until a person has made the intended version the latest again. The key deletes that
+// follow a failed run, and the relay keys, do not depend on the version and go on.
+func latestGuard(plan EdgePlan, s SecretState) EdgePlan {
+	if !s.Checked || s.DeployedIsLatest {
+		return plan
+	}
+	text := "edge: the deployed version is not the latest one (a rollback?). A secret change deploys the latest version, " +
+		"so a rotation, or any later deploy, would bring that version back, and it may hold a credential that names a deleted key."
+	if plan.Decision == EdgePhaseA || plan.Decision == EdgePhaseB {
+		plan.Decision = EdgeHold
+		text += " Phase A and B change nothing until the intended version is the latest."
+	}
+	if s.LatestHint != "" {
+		text += " " + s.LatestHint
+	}
+	plan.Findings = append(plan.Findings, alert("%s", text))
 	return plan
 }
 

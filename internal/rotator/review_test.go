@@ -164,8 +164,9 @@ func TestLegacyPairStaysAfterARollback(t *testing.T) {
 		t.Fatal("setup: the latest version should hold the combined secret")
 	}
 	failed, rec, _ := run(t, w, runOpts{scope: ScopeEdge})
-	if failed || !w.legacySecrets || contains(w.calls, "DeleteLegacyCredential") || !strings.Contains(rec.text(), "not the latest") {
-		t.Fatalf("the legacy pair was touched after a rollback:\n%s", rec.text())
+	// The run alerts (F-05): the newest version still names the deleted key.
+	if !failed || !w.legacySecrets || contains(w.calls, "DeleteLegacyCredential") || !strings.Contains(rec.text(), "not the latest") {
+		t.Fatalf("the legacy pair was touched after a rollback, or no alert was raised:\n%s", rec.text())
 	}
 	// Once the latest version is the deployed one again, the cleanup happens.
 	w.deploy(w.keys[0].ID)
@@ -242,6 +243,177 @@ func TestLegacyPairIsCleanedUp(t *testing.T) {
 	w.combinedSecret, w.legacySecrets = false, true
 	if _, _, _ = run(t, w, runOpts{}); !w.legacySecrets {
 		t.Fatal("the legacy pair was deleted while it is the edge's only credential")
+	}
+}
+
+// rolledBack puts the edge in the state of a Worker rollback: the deployed version is an
+// older one than the latest, and both sign with the key in use.
+func rolledBack(w *world) {
+	first := w.current
+	w.deploy(w.versions[first])
+	w.current = first
+}
+
+// F-05: a rollback leaves the newest version holding a credential that names a deleted
+// key. Every later run says so, and the rollback's own alert tells a person not to deploy.
+func TestRollbackAlertAndStandingAlert(t *testing.T) {
+	w, _ := agedEdge()
+	w.probeFails = true
+	failed, rec, _ := run(t, w, runOpts{scope: ScopeEdge})
+	if !failed || !strings.Contains(rec.text(), "do not deploy the edge by hand") {
+		t.Fatalf("the rollback alert does not warn against a manual deploy:\n%s", rec.text())
+	}
+	w.probeFails = false
+	failed, rec, _ = run(t, w, runOpts{scope: ScopeEdge})
+	if !failed || !strings.Contains(rec.text(), "not the latest one") {
+		t.Fatalf("a run after the rollback does not alert:\n%s", rec.text())
+	}
+	// A dry run shows it too, and a healthy, latest deployment stays quiet.
+	if failed, rec, _ = run(t, w, runOpts{scope: ScopeEdge, dry: true}); !failed || !strings.Contains(rec.text(), "not the latest one") {
+		t.Fatalf("a dry run does not show the standing alert:\n%s", rec.text())
+	}
+	w.deploy(w.keys[0].ID)
+	if failed, rec, _ = run(t, w, runOpts{scope: ScopeEdge}); failed {
+		t.Fatalf("a consistent deployment alerts:\n%s", rec.text())
+	}
+}
+
+// F-06: phase A on a rolled-back Worker would deploy the latest version again. It holds.
+func TestPhaseAHoldsWhenTheDeployedVersionIsNotTheLatest(t *testing.T) {
+	w, old := agedEdge()
+	rolledBack(w)
+	failed, rec, _ := run(t, w, runOpts{scope: ScopeEdge})
+	if !failed || !strings.Contains(rec.text(), "not the latest one") || !strings.Contains(rec.text(), "Phase A and B change nothing") {
+		t.Fatalf("phase A did not hold:\n%s", rec.text())
+	}
+	if contains(w.calls, "Create") || contains(w.calls, "PutCredential") || len(w.keys) != 1 || w.keys[0].ID != old {
+		t.Fatalf("a held phase A changed something: %v", w.calls)
+	}
+	// Forced, the same.
+	if failed, _, _ = run(t, w, runOpts{scope: ScopeEdge, force: rotation.ForceEdge}); !failed || contains(w.calls, "Create") {
+		t.Fatalf("a forced phase A got past the guard: %v", w.calls)
+	}
+}
+
+// F-06: phase B ends by deleting the legacy pair, which deploys the latest version.
+func TestPhaseBHoldsWhenTheDeployedVersionIsNotTheLatest(t *testing.T) {
+	w, _ := agedEdge()
+	if failed, rec, _ := run(t, w, runOpts{scope: ScopeEdge}); failed {
+		t.Fatalf("phase A failed:\n%s", rec.text())
+	}
+	rolledBack(w)
+	w.now = w.now.Add(day)
+	failed, rec, _ := run(t, w, runOpts{scope: ScopeEdge})
+	if !failed || len(w.keys) != 2 || contains(w.calls, "DeleteLegacyCredential") || contains(w.calls, "SetActive "+rotation.Fingerprint(w.keys[0].ID)+" false") {
+		t.Fatalf("phase B went on with a rolled-back Worker: keys=%d\n%s", len(w.keys), rec.text())
+	}
+}
+
+// F-06: the plan may be minutes old. If someone rolls the Worker back between the plan
+// and phase A, phase A reads the deployment again and stops before it creates a key.
+func TestPhaseAChecksTheVersionAgainWhenItActs(t *testing.T) {
+	w, _ := agedEdge()
+	w.onSecrets = func(call int) {
+		if call == 2 { // the first read is the plan's; the second is phase A's own
+			rolledBack(w)
+		}
+	}
+	failed, rec, _ := run(t, w, runOpts{scope: ScopeEdge})
+	if !failed || contains(w.calls, "Create") || !strings.Contains(rec.text(), "would bring the latest back") {
+		t.Fatalf("phase A did not re-check the version:\n%s", rec.text())
+	}
+	if w.lockHeld {
+		t.Error("the lock was not released")
+	}
+}
+
+// F-07: a stop between the regions of a new relay kid must not leave the kid in one
+// region only: the undo runs although the run's context is cancelled.
+func TestStopBetweenRegionsUndoesTheFirstCopy(t *testing.T) {
+	w := healthyWorld()
+	w.ctxAware = true
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w.afterPutKey = cancel
+	failed, rec, _ := run(t, w, runOpts{scope: ScopeRelay, force: rotation.ForceChallenge, ctx: ctx})
+	if !failed {
+		t.Fatalf("a stopped run must fail:\n%s", rec.text())
+	}
+	if len(w.kids(r1, rotation.Challenge)) != 1 || len(w.kids(r2, rotation.Challenge)) != 1 {
+		t.Fatalf("a half-written kid was left behind: r1=%v r2=%v\n%s", w.kids(r1, rotation.Challenge), w.kids(r2, rotation.Challenge), rec.text())
+	}
+	if w.lockHeld {
+		t.Error("the lock was not released after the stop")
+	}
+}
+
+// F-07: a stop after one key type began starts no further step, and the lock is released.
+func TestStopBeginsNoFurtherRelayStep(t *testing.T) {
+	// Two key types are due (the kids are 91 days old): the second must not start.
+	w := newWorld(start)
+	for _, ty := range rotation.KeyTypes {
+		w.addKid(ty, start.Add(-91*day).Format("2006010215")+"-1")
+	}
+	w.addKey(true, start.Add(-10*day), true)
+	w.ctxAware = true
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w.afterPutKey = cancel
+	run(t, w, runOpts{scope: ScopeRelay, ctx: ctx})
+	types := map[string]bool{}
+	for _, c := range w.calls {
+		if f := strings.Fields(c); len(f) == 4 && f[0] == "PutKey" {
+			types[f[2]] = true
+		}
+	}
+	if len(types) != 1 {
+		t.Fatalf("a stopped run went on staging other key types: %v", w.calls)
+	}
+	if w.lockHeld {
+		t.Error("the lock was not released after the stop")
+	}
+}
+
+// F-07: after the swap the run ignores a stop, but only for the grace period; then its
+// work ends too, so the lock can be given back before the runner's hard kill.
+func TestShieldEndsAfterTheGrace(t *testing.T) {
+	r := &Rotator{t: Timing{Grace: 40 * time.Millisecond}}
+	parent, cancel := context.WithCancel(context.Background())
+	ctx, end := r.shield(parent)
+	defer end()
+	cancel()
+	if ctx.Err() != nil {
+		t.Fatal("the shield followed the stop at once")
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the shield outlived its grace")
+	}
+
+	// Without a grace the stop is ignored for good, and ending the shield releases it.
+	r = &Rotator{}
+	parent, cancel = context.WithCancel(context.Background())
+	ctx, end = r.shield(parent)
+	cancel()
+	select {
+	case <-ctx.Done():
+		t.Fatal("a shield without a grace followed the stop")
+	case <-time.After(60 * time.Millisecond):
+	}
+	end()
+	if ctx.Err() == nil {
+		t.Error("ending the shield did not release it")
+	}
+}
+
+// F-07: the stale-lock alert says the staging may be half done and by when to act.
+func TestStaleLockAlertNamesTheRepairWindow(t *testing.T) {
+	w := healthyWorld()
+	w.lockHeld, w.lockSince, w.lockHolder = true, start.Add(-3*time.Hour), "run 1/1"
+	failed, rec, _ := run(t, w, runOpts{})
+	if !failed || !strings.Contains(rec.text(), "within 71 hours") || !strings.Contains(rec.text(), "one region only") {
+		t.Fatalf("the stale-lock alert lacks the repair window:\n%s", rec.text())
 	}
 }
 

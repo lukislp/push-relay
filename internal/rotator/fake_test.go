@@ -74,6 +74,13 @@ type world struct {
 	onProve func()
 	// onPut runs once, outside the mutex, before the credential is stored.
 	onPut func()
+	// afterPutKey runs once, with the mutex held, after the first relay key copy is
+	// written: the moment a run sits between the regions of one kid.
+	afterPutKey func()
+	// onSecrets runs, with the mutex held, on every read of the edge's secrets, with the
+	// number of the call: a way to change the deployment between the plan and the act.
+	onSecrets    func(call int)
+	secretsCalls int
 
 	calls  []string
 	writes int
@@ -186,10 +193,13 @@ func (w *world) Kids(_ context.Context, region string, t rotation.KeyType) ([]st
 	return w.kids(region, t), nil
 }
 
-func (w *world) PutKey(_ context.Context, region string, t rotation.KeyType, kid string, value []byte) error {
+func (w *world) PutKey(ctx context.Context, region string, t rotation.KeyType, kid string, value []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.log("PutKey %s %s %s", region, t, kid)
+	if err := w.ctxErr(ctx); err != nil {
+		return err
+	}
 	if w.failPut[region] {
 		return errFake
 	}
@@ -199,13 +209,20 @@ func (w *world) PutKey(_ context.Context, region string, t rotation.KeyType, kid
 	}
 	w.writes++
 	w.store[region][name] = append([]byte(nil), value...)
+	if hook := w.afterPutKey; hook != nil {
+		w.afterPutKey = nil
+		hook()
+	}
 	return nil
 }
 
-func (w *world) DeleteKey(_ context.Context, region string, t rotation.KeyType, kid string) error {
+func (w *world) DeleteKey(ctx context.Context, region string, t rotation.KeyType, kid string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.log("DeleteKey %s %s %s", region, t, kid)
+	if err := w.ctxErr(ctx); err != nil {
+		return err
+	}
 	if w.failDelete[region] {
 		return errFake
 	}
@@ -341,6 +358,10 @@ func (w *world) Token(context.Context) (rotation.TokenState, error) {
 func (w *world) Secrets(context.Context) (rotation.SecretState, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.secretsCalls++
+	if w.onSecrets != nil {
+		w.onSecrets(w.secretsCalls)
+	}
 	return rotation.SecretState{
 		Checked: true, Combined: w.combinedSecret, Legacy: w.legacySecrets,
 		// Every deploy makes a new version; a rollback serves an older one.

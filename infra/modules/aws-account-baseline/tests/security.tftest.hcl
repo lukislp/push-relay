@@ -635,3 +635,69 @@ run "rotation_apps_are_validated" {
 
   expect_failures = [var.rotation_apps]
 }
+# Audit finding F-04. The deploy role may create push-relay-* roles, and IAM cannot constrain their
+# trust policy. What it must not get is a role that can read keys when assumed from outside Lambda.
+run "execution_boundary_lets_only_a_relay_function_read_key_parameters" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_policy.exec_boundary.policy).Statement :
+      s.Effect == "Allow" && flatten([s.Action]) == ["ssm:GetParametersByPath"]
+      && try(s.Condition.ArnLike["lambda:SourceFunctionArn"] == "arn:aws:lambda:*:123456789012:function:push-relay-*", false)
+    ])
+    error_message = "The boundary may let a role read key parameters only through the credentials of a relay function (lambda:SourceFunctionArn), so a role created with a foreign trust policy reads nothing."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_policy.exec_boundary.policy).Statement :
+      can(s.Condition) if s.Effect == "Allow" && contains(flatten([s.Action]), "ssm:GetParametersByPath")
+    ])
+    error_message = "No unconditioned Allow of ssm:GetParametersByPath may remain in the execution boundary."
+  }
+}
+
+run "deploy_role_cannot_rewrite_a_trust_policy" {
+  command = apply
+
+  assert {
+    condition = !anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Allow" && contains(flatten([s.Action]), "iam:UpdateAssumeRolePolicy")
+    ])
+    error_message = "The deploy role must not be allowed to rewrite a trust policy (the condition key it relies on is not supplied for that action)."
+  }
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Deny" && flatten([s.Action]) == ["iam:UpdateAssumeRolePolicy"] && s.Resource == "arn:aws:iam::123456789012:role/push-relay-*"
+    ])
+    error_message = "Rewriting the trust policy of any role of the prefix must be denied outright."
+  }
+}
+
+run "deploy_role_cannot_pass_the_pipeline_roles_to_a_function" {
+  command = apply
+
+  variables {
+    rotation_apps = ["app-one"]
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Deny" && flatten([s.Action]) == ["iam:PassRole"]
+      && toset(flatten([s.Resource])) == toset([aws_iam_role.deploy.arn, "arn:aws:iam::123456789012:role/push-relay-app-one-rotate"])
+    ])
+    error_message = "Passing the deploy role or a rotation role to a function must be denied."
+  }
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Effect == "Allow" && contains(flatten([s.Action]), "iam:PassRole")
+      && s.Resource == "arn:aws:iam::123456789012:role/push-relay-*"
+      && try(s.Condition.StringEquals["iam:PassedToService"] == "lambda.amazonaws.com", false)
+    ])
+    error_message = "Execution roles must stay passable to Lambda, and only to Lambda."
+  }
+}

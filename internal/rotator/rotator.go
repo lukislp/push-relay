@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/lukislp/push-relay/internal/rotation"
@@ -72,6 +73,12 @@ type Timing struct {
 	// Attempts and RetryEvery bound the retries of a write and of a compensating step.
 	Attempts   int
 	RetryEvery time.Duration
+	// Grace bounds, in real time, how long the work after the point of no return
+	// (phase A from the swap on) goes on once the run has been told to stop. The CI
+	// runner follows a cancel with a hard kill about ten seconds later, and a killed
+	// tool never releases the run lock, so the work must end, and the lock be given
+	// back, before that (audit finding F-07). Zero means no bound.
+	Grace time.Duration
 }
 
 // DefaultTiming returns the waits of the ADR.
@@ -84,6 +91,37 @@ func DefaultTiming() Timing {
 		DeactivateWait: 2 * time.Minute,
 		Attempts:       3,
 		RetryEvery:     5 * time.Second,
+		Grace:          5 * time.Second,
+	}
+}
+
+// shield returns a context that ignores the cancellation of parent for at most
+// t.Grace, in real time. Work that must not be cut short by a stop (the confirmation or
+// the rollback after the swap) runs on it; once the grace is over it ends too, so the
+// run can give back its lock before a hard kill. With no grace it ignores the
+// cancellation entirely.
+func (r *Rotator) shield(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
+	if r.t.Grace <= 0 {
+		return ctx, cancel
+	}
+	var (
+		mu    sync.Mutex
+		timer *time.Timer
+	)
+	stop := context.AfterFunc(parent, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		timer = time.AfterFunc(r.t.Grace, cancel)
+	})
+	return ctx, func() {
+		stop()
+		mu.Lock()
+		if timer != nil {
+			timer.Stop()
+		}
+		mu.Unlock()
+		cancel()
 	}
 }
 
@@ -227,6 +265,10 @@ func (r *Rotator) Run(ctx context.Context) (failed bool) {
 		r.executeRelay(ctx, relayPlan)
 	}
 	if edgeActable {
+		if ctx.Err() != nil {
+			r.alertf("edge: the run was stopped before the edge step; nothing is changed")
+			return r.failed
+		}
 		r.executeEdge(ctx, edgePlan, true)
 	}
 	return r.failed
@@ -329,8 +371,11 @@ func (r *Rotator) takeLock(ctx context.Context, now time.Time) bool {
 		return false
 	case rotation.LockStale:
 		r.alertf("lock: the run lock %s in %s is stale: held by %q since %s (%s ago), so a run was killed while it acted. "+
-			"Nothing is changed. Check that no rotation run is active, then remove it by hand: %s",
-			where.Name, where.Region, info.Holder, info.Since.UTC().Format(time.RFC3339), now.Sub(info.Since).Round(time.Minute), where.RemoveByHand)
+			"Nothing is changed. Check that no rotation run is active, then remove it by hand: %s. "+
+			"The killed run may have left a relay kid in one region only, or a second edge key: remove the lock within %d hours of the kill, because the next run repairs "+
+			"such a kid only while its activation is more than an hour away.",
+			where.Name, where.Region, info.Holder, info.Since.UTC().Format(time.RFC3339), now.Sub(info.Since).Round(time.Minute), where.RemoveByHand,
+			int((r.o.Policy.Lead - time.Hour).Hours()))
 		return false
 	}
 	err = r.d.Lock.Take(ctx, r.holder)
@@ -435,6 +480,11 @@ func (r *Rotator) retry(ctx context.Context, fn func() error) error {
 func (r *Rotator) executeRelay(ctx context.Context, plan rotation.RelayPlan) {
 	for _, tp := range plan.Types {
 		for _, a := range tp.Actions {
+			if ctx.Err() != nil {
+				// A stop begins no further step; the next run observes and decides again.
+				r.alertf("relay: the run was stopped; the remaining steps wait for the next run")
+				return
+			}
 			var err error
 			switch a.Kind {
 			case rotation.DeleteKid:
@@ -485,8 +535,11 @@ func (r *Rotator) stageKid(ctx context.Context, a rotation.RelayAction) error {
 		} else {
 			r.alertf("relay: writing %s kid %s in %s failed (%s)", a.Type, a.Kid, region, errText(err))
 		}
+		// The undo must run even when the run was stopped (F-07): a kid left in one
+		// region only is what a person would otherwise have to find and clean up.
+		rctx := context.WithoutCancel(ctx)
 		for _, done := range written {
-			if derr := r.retry(ctx, func() error { return r.d.KeyWriter.DeleteKey(ctx, done, a.Type, a.Kid) }); derr != nil {
+			if derr := r.retry(rctx, func() error { return r.d.KeyWriter.DeleteKey(rctx, done, a.Type, a.Kid) }); derr != nil {
 				r.alertf("relay: undoing %s kid %s in %s failed (%s); the next run deletes it", a.Type, a.Kid, done, errText(derr))
 			} else {
 				r.infof("undone: %s kid %s in %s", a.Type, a.Kid, done)
@@ -585,6 +638,18 @@ func (r *Rotator) phaseA(ctx context.Context, old rotation.EdgeKey) {
 		return
 	}
 
+	// Storing the credential deploys the latest version: it must be the one that serves
+	// (F-06), read again here because the plan may be minutes old.
+	secrets, err := r.d.EdgeConfig.Secrets(ctx)
+	if err != nil {
+		r.alertf("edge: reading the edge's secrets failed (%s); nothing is changed", errText(err))
+		return
+	}
+	if secrets.Checked && !secrets.DeployedIsLatest {
+		r.alertf("edge: the deployed version is not the latest one; phase A would bring the latest back; nothing is changed")
+		return
+	}
+
 	key, err := r.d.AccessKeyWriter.Create(ctx)
 	if err != nil {
 		r.alertf("edge: creating a new key failed (%s); nothing is changed", errText(err))
@@ -615,8 +680,11 @@ func (r *Rotator) phaseA(ctx context.Context, old rotation.EdgeKey) {
 	}
 	// From the swap on, the run finishes what it started even when it is stopped: the
 	// confirmation or the rollback must not be cut short, or the edge could be left on
-	// an unconfirmed key.
-	ctx = context.WithoutCancel(ctx)
+	// an unconfirmed key. It does so only for the grace period (Timing.Grace): after
+	// that the run ends, gives back its lock, and the next run decides again on what it
+	// observes. A hard kill by the runner would end it anyway, but without the release.
+	ctx, endShield := r.shield(ctx)
+	defer endShield()
 
 	// Step 3: the swap, one call. The secret is not needed after it.
 	putErr := r.d.EdgeWriter.PutCredential(ctx, key)
@@ -654,7 +722,8 @@ func (r *Rotator) phaseA(ctx context.Context, old rotation.EdgeKey) {
 			return
 		}
 		r.deleteNewKey(ctx, key.ID, newFP)
-		r.alertf("edge: phase A was rolled back; the edge signs with %s again", old.Fingerprint)
+		r.alertf("edge: phase A was rolled back; the edge signs with %s again. The latest edge version still holds the credential of the deleted key %s: "+
+			"do not deploy the edge by hand until a working credential has been put again. The next runs hold with an alert that says how", old.Fingerprint, newFP)
 	}
 }
 

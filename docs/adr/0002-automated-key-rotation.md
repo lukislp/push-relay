@@ -548,3 +548,32 @@ The proposal listed ten open questions. The owner accepted every recommended ans
 - The overlap rules in ADR 0001, the contract README and the runbook change to the windows of section
   3.2. The 30-day rule they replace would have broken renewals of expired tickets.
 - The APNs key remains a manual, documented procedure.
+
+## Amendment 2026-12-04: version guard, cancel handling, alert coverage, deploy-role boundary
+
+Found by the audit of 2026-12-03/04 (findings F-04 to F-08). Nothing above changes in intent; these
+sections are refined as follows.
+
+- **Section 4.2 and 4.5, the deployed version (F-05, F-06).** Storing the credential and deleting a secret
+  build on the Worker's latest version and deploy it. Phase A and phase B therefore change nothing, and
+  every run alerts, while the version the edge serves is not the latest one (a rollback). Phase A reads the
+  deployment again right before it creates a key. The alert of a rolled-back phase A says that the latest
+  version still holds the deleted key and that nobody should deploy by hand. Clearing it is manual: put a
+  working credential again, then deploy the intended version (`docs/ops/cloudflare-setup.md`, section 4).
+  This trades a stuck rotation, loudly, for a silent return of an old credential or of unreviewed code.
+- **Section 5, the process (F-07).** The workflow `exec`s the tool, so the runner's SIGINT (then SIGTERM
+  after about 7.5 seconds, then a kill after about 2.5 more) reaches it. The tool stops on both. A stop
+  never leaves a relay kid in one region (the undo ignores the cancel); phase A, from the swap on, ends its
+  work after five seconds and the run gives its lock back, so the next run decides again. A tool that is
+  killed anyway leaves the lock; the stale-lock alert now says what may be half done and by when to act.
+- **Section 6, alerts (F-08).** SNS alerts now also cover a cancelled run and a timeout after the AWS login
+  (text "was cancelled"). An end before the login cannot reach SNS and relies on GitHub's failure mail,
+  and a step makes that visible in the run. The 60-day schedule shutdown and a schedule that never starts
+  are caught by an optional heartbeat to an external monitor (about 36 hours without a ping), which costs
+  nothing on AWS. The 100-day calendar reminder stays as the last backstop. Relay keys still have no age
+  alert (a known gap).
+- **Section 4.3 and the deploy role (F-04).** The execution boundary allows `ssm:GetParametersByPath` only
+  with `lambda:SourceFunctionArn` of a `PREFIX-*` function, and the deploy role can neither rewrite a trust
+  policy nor pass the deploy or rotation roles to a function. A role created with a foreign trust policy
+  therefore reads no key. The rotation role's own powers are unchanged. Whoever can deploy function code
+  still reaches the keys, as `docs/ops/aws-setup.md` says.

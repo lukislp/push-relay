@@ -120,6 +120,9 @@ type alertConfig struct {
 	App      string
 	TopicARN string
 	RunURL   string
+	// Outcome is how the run ended: "failed" (the default) or "cancelled", which also
+	// covers a timeout. Only the verb of the fixed text differs.
+	Outcome string
 }
 
 var runURLPattern = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+(/attempts/[0-9]+)?$`)
@@ -131,12 +134,15 @@ func parseAlert(args []string, stderr io.Writer) (alertConfig, error) {
 	fs.StringVar(&cfg.App, "app", "", "the app id (required)")
 	fs.StringVar(&cfg.TopicARN, "alarm-topic-arn", "", "the alarm topic, arn:aws:sns:eu-central-1:ACCOUNT:push-relay-APP-alarms (required)")
 	fs.StringVar(&cfg.RunURL, "run-url", "", "the failed run's URL (required)")
+	fs.StringVar(&cfg.Outcome, "outcome", "failed", "how the run ended: failed or cancelled (a timeout counts as cancelled)")
 	if err := fs.Parse(args); err != nil {
 		return alertConfig{}, err
 	}
 	switch {
 	case fs.NArg() != 0:
 		return alertConfig{}, errors.New("rotate alert takes no positional arguments")
+	case cfg.Outcome != "failed" && cfg.Outcome != "cancelled":
+		return alertConfig{}, errors.New("outcome must be failed or cancelled")
 	case !appPattern.MatchString(cfg.App):
 		return alertConfig{}, errors.New("app is required")
 	case cfg.TopicARN == "":
@@ -149,6 +155,10 @@ func parseAlert(args []string, stderr io.Writer) (alertConfig, error) {
 
 // alertText is the fixed alert of section 6: no detail beyond the app and the run.
 func alertText(c alertConfig) (subject, message string) {
-	return fmt.Sprintf("push-relay key rotation failed (%s)", c.App),
-		fmt.Sprintf("key rotation for %s failed in run %s", c.App, c.RunURL)
+	verb := "failed"
+	if c.Outcome == "cancelled" {
+		verb = "was cancelled"
+	}
+	return fmt.Sprintf("push-relay key rotation %s (%s)", verb, c.App),
+		fmt.Sprintf("key rotation for %s %s in run %s", c.App, verb, c.RunURL)
 }

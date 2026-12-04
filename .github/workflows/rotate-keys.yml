@@ -14,7 +14,9 @@ name: Rotate keys
 #   ROTATION_SCHEDULE_ENABLED  `true` lets the schedule act; anything else skips scheduled runs
 #   ROTATION_APPS              JSON list of app ids for scheduled runs, for example ["studyatrium"]
 # Environment `rotation-<app>` (only `main` may use it, no required reviewer: ADR 0002, decision 3):
-#   variables  CLOUDFLARE_ACCOUNT_ID   account of the edge Worker
+#   variables  ROTATION_HEARTBEAT_HOST optional: host of the external monitor that expects a ping after every
+#                                      good run, for example status.example.org
+#              CLOUDFLARE_ACCOUNT_ID   account of the edge Worker
 #              EDGE_WORKER_NAME        for example push-relay-edge-studyatrium
 #              EDGE_HOST               public host of the edge, for example push.studyatrium.app
 #   secrets    AWS_ROTATION_ROLE_ARN   role created by the bootstrap (output rotation_role_arns). A secret, not a
@@ -22,6 +24,8 @@ name: Rotate keys
 #                                      public logs (GitHub prints a variable in step headers, never masked)
 #              CLOUDFLARE_API_TOKEN    custom token, Account, Workers Scripts, Edit; only the rotate step
 #                                      gets it, and only for the scopes edge and all
+#              ROTATION_HEARTBEAT_URL  optional: the monitor's push URL (it carries a token); only the
+#                                      heartbeat step gets it, after a good acting run
 # The repository and its logs are public: the tool prints no key value, and this file uploads no
 # artifact, enables no shell trace and writes nothing to GITHUB_ENV (tools/rotateworkflow tests it).
 on:
@@ -152,6 +156,9 @@ jobs:
       CF_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       WORKER_NAME: ${{ vars.EDGE_WORKER_NAME }}
       EDGE_HOST: ${{ vars.EDGE_HOST }}
+      # Optional heartbeat to an external monitor: the host here (a public name, in the allow-list below),
+      # the full URL as the secret ROTATION_HEARTBEAT_URL in the heartbeat step only.
+      HEARTBEAT_HOST: ${{ vars.ROTATION_HEARTBEAT_HOST }}
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -182,6 +189,7 @@ jobs:
             *.lambda-url.eu-west-1.on.aws:443
             api.cloudflare.com:443
             ${{ vars.EDGE_HOST }}:443
+            ${{ vars.ROTATION_HEARTBEAT_HOST || 'api.github.com' }}:443
 
       # The AWS account id is not a secret for AWS, but this repository and its logs are public. The role ARN
       # is a secret and so masked as a whole; this also masks the bare account id (tool output names it).
@@ -266,17 +274,55 @@ jobs:
           if [ "$SCOPE" != relay ]; then
             args+=(-cloudflare-account-id "$CF_ACCOUNT_ID" -worker-name "$WORKER_NAME")
           fi
-          "$RUNNER_TEMP/rotate" "${args[@]}"
+          # exec: the tool replaces the shell, so it is the process the runner signals on a cancel or a
+          # timeout. Without it bash would get the signal and the tool would only be killed ten seconds
+          # later, with no chance to undo a half-written kid or release the run lock (audit finding F-07).
+          # The tool stops on SIGINT and SIGTERM and finishes its cleanup within five seconds.
+          exec "$RUNNER_TEMP/rotate" "${args[@]}"
 
-      # The job has already failed when this runs. It publishes a fixed text to the alarm topic, if
-      # that topic exists (it does once ALARM_EMAIL is set). A dry run alerts nobody.
+      # The run is over and the rotation came out right. A scheduled run that never reaches this step is
+      # what the monitor behind the heartbeat URL notices (docs/ops/aws-setup.md, section 9). Optional:
+      # without the secret nothing is sent. The URL is a secret (it carries a token), the host is a plain
+      # variable so the egress allow-list can name it. Nothing is read from the answer.
+      - name: Send the heartbeat
+        if: success() && env.DRY_RUN == 'false' && env.HEARTBEAT_HOST != ''
+        env:
+          HEARTBEAT_URL: ${{ secrets.ROTATION_HEARTBEAT_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HEARTBEAT_URL" ]; then
+            echo "No heartbeat URL is set (secret ROTATION_HEARTBEAT_URL); skipping." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 15 --retry 2 --output /dev/null "$HEARTBEAT_URL"
+
+      # The job has already failed or been cancelled when this runs. It publishes a fixed text to the
+      # alarm topic, if that topic exists (it does once ALARM_EMAIL is set). A dry run alerts nobody. It
+      # covers every end after a good AWS login: a failed run, a cancelled run and a timeout. What ends
+      # before the login cannot reach SNS; the next step says so.
       - name: Alert
-        if: failure() && steps.aws.outcome == 'success' && env.DRY_RUN == 'false'
+        if: (failure() || cancelled()) && steps.aws.outcome == 'success' && env.DRY_RUN == 'false'
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME: ${{ job.status == 'cancelled' && 'cancelled' || 'failed' }}
         run: |
           set -euo pipefail
           account="$(cut -d: -f5 <<<"$ROLE_ARN")"
           "$RUNNER_TEMP/rotate" alert -app "$APP" \
             -alarm-topic-arn "arn:aws:sns:eu-central-1:${account}:push-relay-${APP}-alarms" \
-            -run-url "$RUN_URL"
+            -run-url "$RUN_URL" -outcome "$OUTCOME"
+
+      # An end before a good AWS login (a failed configuration check, checkout, setup or build, a failed
+      # login, or a cancel) cannot publish to SNS: there is no credential yet. This step makes that visible
+      # in the run itself, as an error annotation and in the job summary, and a failed job still sends
+      # GitHub's failure mail. A cancel sends no mail, and a schedule that never starts sends nothing at
+      # all; the heartbeat monitor catches both (docs/rotation-tool.md, "What alerts when").
+      - name: Say that no SNS alert was possible
+        if: always() && steps.aws.outcome != 'success'
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          msg="This run ended (${JOB_STATUS}) before a good AWS login, so no SNS alert was sent. A failed job sends GitHub's failure mail; a cancelled run sends nothing. If no run succeeds within 36 hours the heartbeat monitor alerts."
+          echo "::error::$msg"
+          echo "**Error:** $msg" >> "$GITHUB_STEP_SUMMARY"
