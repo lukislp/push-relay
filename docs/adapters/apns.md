@@ -4,8 +4,10 @@ The gateway adapter turns a validated `core.Push` into one request to Apple's pu
 into a typed `core.Result`. It imports the standard library and `internal/core` only, writes to no log and no
 file, and keeps no per-request state. Nothing in it names an app: everything per app is in `apns.Config`.
 
-Status: written against Apple's documentation (section "Sources" below). **It has never talked to the real
-service.** The tests use a local fake of the provider.
+Status: written against Apple's documentation (section "Sources" below). The automated tests use a local
+fake of the provider. The deployed stack (README, "Status") has delivered pushes to a real device through
+Apple's service, so the adapter has run against the real service; that was a manual end-to-end check, and
+no test in this repository repeats it.
 
 ## Constructor and ports
 
@@ -224,6 +226,14 @@ cannot be processed by the provider, but the adapter does not rely on that.
   that is a few minutes off still never renews early and never presents a token near the hour limit. The age
   is checked on every use, so after a long freeze the first push already gets a new token. A token whose age is
   negative (clock jumped back) is renewed too.
+- A renewal that fails (the key source, normally the cloud parameter store, is down) does not take the gateway
+  down while the token in hand is still valid at the provider. The cache keeps serving that token until it is 55
+  minutes old, five minutes short of the provider's hour, and tries the key source again after 30 seconds, not on
+  every push and every readiness check. A failure is remembered for those 30 seconds, so a key source that is
+  down is asked once, not once per request. When no token is in hand, or it is older than 55 minutes, the
+  failure reaches the caller as before: `unavailable`, `handed_off: false`, and `Ready` reports it. The cache
+  does no I/O of its own: the key source and the clock are the ports it was given, and the tests use a fake of
+  each.
 - When the provider answers `ExpiredProviderToken` or `InvalidProviderToken` the token is renewed (key source
   read again) and the request is sent once more with the same `apns-id`. This is safe because both answers
   mean the push was not accepted. It is done once; a second refusal is `unavailable`. Concurrent pushes that

@@ -342,6 +342,93 @@ func TestAFailingKeySourceGivesUnavailableNotHandedOffWithoutAnErrorAndSendsNoth
 	}
 }
 
+// productionOnly serves one environment, so Ready asks about the one token the test follows.
+func productionOnly(c *Config) { c.Environments = []core.Environment{core.EnvProduction} }
+
+func TestAFailedRenewalKeepsServingTheTokenInHandUntilItIsNearlyExpired(t *testing.T) {
+	h := newHarness(t, productionOnly, func(c *Config) { c.Timeouts.FreshConnectionAfter = 48 * time.Hour })
+	h.deliver(alertPush())
+	first := lastAuthorization(h)
+	h.keys.err = errors.New("parameter store down")
+
+	h.clock.Advance(41 * time.Minute) // due for renewal, still valid at the provider
+	if res := h.deliver(alertPush()); res.Code != core.ResultAccepted {
+		t.Fatalf("result = %v, want the push to go out on the token in hand", res)
+	}
+	if lastAuthorization(h) != first {
+		t.Error("another token was used although the key source is down")
+	}
+	if err := h.gw.Ready(t.Context()); err != nil {
+		t.Errorf("Ready = %v, want ready while the token in hand is usable", err)
+	}
+
+	h.clock.Advance(13 * time.Minute) // 54 minutes: still within the stale limit
+	if res := h.deliver(alertPush()); res.Code != core.ResultAccepted {
+		t.Fatalf("at 54 minutes: result = %v", res)
+	}
+
+	h.clock.Advance(2 * time.Minute) // 56 minutes: too close to the provider's limit
+	if res := h.deliver(alertPush()); res != core.Unavailable(false) {
+		t.Errorf("at 56 minutes: result = %v, want unavailable (nothing sent)", res)
+	}
+	if err := h.gw.Ready(t.Context()); !errors.Is(err, ErrKeysUnavailable) {
+		t.Errorf("Ready = %v, want ErrKeysUnavailable", err)
+	}
+}
+
+func TestAFailedRenewalIsNotRetriedBeforeTheRetryInterval(t *testing.T) {
+	h := newHarness(t, productionOnly)
+	h.deliver(alertPush())
+	h.keys.err = errors.New("parameter store down")
+	h.clock.Advance(41 * time.Minute)
+	before := h.keys.callCount()
+	for i := 0; i < 5; i++ {
+		h.deliver(alertPush())
+		_ = h.gw.Ready(t.Context())
+	}
+	if n := h.keys.callCount() - before; n != 1 {
+		t.Errorf("key source asked %d times within the retry interval, want 1", n)
+	}
+	h.clock.Advance(renewRetryInterval)
+	h.deliver(alertPush())
+	if n := h.keys.callCount() - before; n != 2 {
+		t.Errorf("key source asked %d times after the interval, want 2", n)
+	}
+}
+
+func TestTheTokenIsRenewedAsSoonAsTheKeySourceIsBackAndTheIntervalPassed(t *testing.T) {
+	h := newHarness(t, productionOnly, func(c *Config) { c.Timeouts.FreshConnectionAfter = 48 * time.Hour })
+	h.deliver(alertPush())
+	first := lastAuthorization(h)
+	h.keys.err = errors.New("parameter store down")
+	h.clock.Advance(41 * time.Minute)
+	h.deliver(alertPush())
+	h.keys.err = nil
+	h.clock.Advance(renewRetryInterval)
+	h.deliver(alertPush())
+	if lastAuthorization(h) == first {
+		t.Error("the token was not renewed after the key source came back")
+	}
+}
+
+func TestNoUsableTokenAtAllStillReportsTheFailureAndRetriesAfterTheInterval(t *testing.T) {
+	h := newHarness(t, productionOnly)
+	h.keys.err = errors.New("parameter store down")
+	for i := 0; i < 3; i++ {
+		if res := h.deliver(alertPush()); res != core.Unavailable(false) {
+			t.Fatalf("result = %v", res)
+		}
+	}
+	if n := h.keys.callCount(); n != 1 {
+		t.Errorf("key source asked %d times, want 1 within the interval", n)
+	}
+	h.keys.err = nil
+	h.clock.Advance(renewRetryInterval)
+	if res := h.deliver(alertPush()); res.Code != core.ResultAccepted {
+		t.Errorf("result = %v after recovery", res)
+	}
+}
+
 func TestConcurrentPushesShareOneRenewal(t *testing.T) {
 	h := newHarness(t)
 	done := make(chan struct{})

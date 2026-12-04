@@ -232,6 +232,7 @@ describe("privacy: the wrangler configuration keeps nothing", () => {
     const config = parseConfig(wrangler.vars.APP_CONFIG);
     const periodOf = (name: string) => wrangler.ratelimits.find((entry) => entry.name === name)?.simple.period;
     expect(periodOf("RL_IP")).toBe(config.limitPeriods.ip);
+    expect(periodOf("RL_IP_PUBLIC")).toBe(config.limitPeriods.ipPublic);
     expect(periodOf("RL_SERVER_NORMAL")).toBe(config.limitPeriods.server.normal);
     expect(periodOf("RL_SERVER_TIME_SENSITIVE")).toBe(config.limitPeriods.server.time_sensitive);
     expect(periodOf("RL_SERVER_CRITICAL")).toBe(config.limitPeriods.server.critical);

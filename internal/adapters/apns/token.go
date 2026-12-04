@@ -47,9 +47,29 @@ type tokenCache struct {
 
 	mu  sync.Mutex
 	cur *signedToken
+	// failure is the error of the last renewal that failed, nil after a success; failedAt is when.
+	failure  error
+	failedAt time.Time
 }
 
+const (
+	// tokenStaleLimit is the age up to which a token that is due for renewal is still used when
+	// the renewal fails. The provider accepts a token for 60 minutes; five minutes stay as margin
+	// for a slow connection and a clock that is a little off.
+	tokenStaleLimit = 55 * time.Minute
+	// renewRetryInterval is how soon a failed renewal is tried again. Until then the failure is
+	// remembered, so a key source that is down is not asked again by every push and every
+	// readiness check (and the time under the mutex is not spent on it).
+	renewRetryInterval = 30 * time.Second
+)
+
 // current returns a token that is valid by age, renewing it when needed.
+//
+// A renewal that fails (the key source is down) does not take the gateway down while the token
+// in hand is still valid at the provider: it keeps serving that token until tokenStaleLimit and
+// tries again after renewRetryInterval. Only when there is no usable token does the failure
+// reach the caller; Ready then reports it without asking the source again before the interval
+// has passed.
 func (c *tokenCache) current(ctx context.Context) (signedToken, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -59,7 +79,29 @@ func (c *tokenCache) current(ctx context.Context) (signedToken, error) {
 			return *c.cur, nil
 		}
 	}
-	return c.renewLocked(ctx, now)
+	if c.failure != nil {
+		if since := now.Sub(c.failedAt); since >= 0 && since < renewRetryInterval {
+			return c.fallbackLocked(now, c.failure)
+		}
+	}
+	tok, err := c.renewLocked(ctx, now)
+	if err != nil {
+		c.failure, c.failedAt = err, now
+		return c.fallbackLocked(now, err)
+	}
+	c.failure = nil
+	return tok, nil
+}
+
+// fallbackLocked returns the token in hand when it is still within tokenStaleLimit, and err
+// otherwise.
+func (c *tokenCache) fallbackLocked(now time.Time, err error) (signedToken, error) {
+	if c.cur != nil {
+		if age := now.Sub(c.cur.issued); age >= 0 && age < tokenStaleLimit {
+			return *c.cur, nil
+		}
+	}
+	return signedToken{}, err
 }
 
 // replace returns a new token after the provider refused stale. When another
@@ -71,7 +113,11 @@ func (c *tokenCache) replace(ctx context.Context, stale string) (signedToken, er
 	if c.cur != nil && c.cur.value != stale {
 		return *c.cur, nil
 	}
-	return c.renewLocked(ctx, c.clock.Now())
+	tok, err := c.renewLocked(ctx, c.clock.Now())
+	if err == nil {
+		c.failure = nil
+	}
+	return tok, err
 }
 
 func (c *tokenCache) renewLocked(ctx context.Context, now time.Time) (signedToken, error) {

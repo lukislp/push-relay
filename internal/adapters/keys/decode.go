@@ -1,6 +1,7 @@
-// Package keys holds the key sources that ship with the relay: keys from environment
-// variables and keys from a directory. A cloud key source comes in a later change and
-// plugs into the same port (ports.KeySource) through configuration.
+// Package keys holds the two local key sources that ship with the relay: keys from
+// environment variables and keys from a directory. The cloud key source is the
+// separate package internal/adapters/ssmkeys; both plug into the same port
+// (ports.KeySource) through configuration.
 //
 // Encoding. A symmetric key (key types ticket, challenge, device-ref) is written as
 // standard base64 with padding of exactly 32 bytes: 44 characters. That is what

@@ -9,10 +9,11 @@
 // connect to your server"; docs/adapters/appattest.md maps every step to its
 // code and its test and lists what a stateless verifier cannot do.
 //
-// The package is self-contained: it depends on the standard library, on the
-// strictly configured CBOR decoder github.com/fxamacker/cbor/v2 and on
-// internal/core for the environment type. The relay's wiring connects it to
-// the attestation port.
+// The package depends on the standard library, on the strictly configured
+// CBOR decoder github.com/fxamacker/cbor/v2, on internal/core for the
+// environment type and on internal/ports for the attestation port's identity
+// type and its proof-invalid error. The relay's wiring connects it to the
+// attestation port.
 //
 // Hard rules, each guarded by a test:
 //   - the only trust anchor is the embedded Apple App Attestation Root CA;

@@ -1,12 +1,16 @@
 # App Attest verifier (`internal/adapters/appattest`)
 
 The adapter that verifies Apple App Attest attestations and assertions for the relay's registration
-(ADR 0001, section 5). It is self-contained: standard library, one CBOR decoder
-(`github.com/fxamacker/cbor/v2`) and the core's environment type. It performs no network call, keeps no
+(ADR 0001, section 5). It imports the standard library, one CBOR decoder
+(`github.com/fxamacker/cbor/v2`), the core's environment type (`internal/core`) and the attestation port's
+identity type and proof-invalid error (`internal/ports`). It performs no network call, keeps no
 state, and writes nothing to logs or disk.
 
-Status: written against Apple's documentation and its published sample attestation. **Nothing here was
-verified against an attestation or assertion from a real device.** See [Not verified](#not-verified).
+Status: written against Apple's documentation and its published sample attestation. The automated tests use
+generated proofs, not proofs from a device. The deployed stack (README, "Status") has registered a real device
+end to end, so a real attestation and a real assertion passed this verifier; that was a manual check, and no
+test in this repository holds a proof from a device. Which of the points under [Not verified](#not-verified)
+that check settled has not been written down, so treat each of them as open until it is.
 
 ## How the relay uses it
 
@@ -233,7 +237,7 @@ is the Apple App Attestation Root CA.
 - SHA-256 of the file as downloaded: `c778d09ac341f7fd9f8f3b19e2b815af6aed4ad4490e1e92c05cb355212a5013`.
 
 Apple's page does not publish a fingerprint; the values above were computed from the file and are asserted
-in `TestEmbeddedRootFingerprint`, so a swapped file fails the build. The file comes straight from pple.com over HTTPS;
+in `TestEmbeddedRootFingerprint`, so a swapped file fails the build. The file comes straight from apple.com over HTTPS;
 the fingerprint has not been compared with a second, independent source.
 
 The production `Verifier` is created only by `New`, which uses the embedded pool. There is no option, field
@@ -246,8 +250,9 @@ valid for a test root is `ErrCertChain` for `New`.
 
 ## No network, no state, no logging
 
-`TestProductionImportsAreAllowListed` fails if a non-test file imports anything beyond the crypto, ASN.1,
-CBOR, embed and time packages and the core: no `net`, `os`, `log`, `fmt`. `TestNothingIsWrittenWhileVerifying`
+`TestProductionImportsAreAllowListed` fails if a non-test file imports anything beyond the crypto, encoding,
+CBOR, embed, time and a few plain standard packages (`context`, `errors`, `math`, `sync`), the core and the
+ports: no `net`, `os`, `log`, `fmt`. `TestNothingIsWrittenWhileVerifying`
 runs every kind of verification with standard output, standard error, the `log` package and the default
 `slog` handler redirected and requires all of them to stay empty. `TestErrorsAreTheSentinelsAndNeverContainInput`
 requires every error to be one of the step sentinels, and that no 8-byte prefix of any input appears, in hex,
@@ -290,9 +295,10 @@ From Apple's documentation (pages read 2026-11-29; all quoted or paraphrased fro
 
 ## Not verified
 
-- **Nothing was verified against an attestation or an assertion from a real device.** The attestation path was
-  additionally exercised, outside the test suite and without committing it, against the sample in Apple's
-  validation guide (see below); the assertion path has no sample at all.
+- **No test holds an attestation or an assertion from a real device.** A real device has registered against the
+  deployed stack (manual check, see the status line), but the outcome was not recorded per point below. The
+  attestation path was additionally exercised, outside the test suite and without committing it, against the
+  sample in Apple's validation guide (see below); the assertion path has no sample at all.
 - The assertion signature construction (SHA-256 of the nonce, DER) is taken from the format's common
   implementations, not from Apple's text.
 - Which `apple_validation_category_01` and `apple_bundle_version_01` values real builds carry (development,

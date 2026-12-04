@@ -118,7 +118,9 @@ and attributes are JSON text the library validates and embeds as written.
 | `device_ref` | `DeviceRef.Value` | Optional hint; the relay returns it with every ticket and it **can change at any renewal**. | Never key your rows by it; use your own session or device id and refresh the hint. |
 
 Everything is yours to store: the library has no storage and its types only hold values in memory.
-Value types show a redaction marker in `ToString()` and are hidden from the debugger.
+Value types show a redaction marker in `ToString()` and are hidden from the debugger. One exception:
+`LiveActivityPush.AttributesJson` (the attributes of a Live Activity start) is not hidden from the
+debugger; it is app data, not a credential, but it can hold text a user wrote.
 
 ## Limits that can be guaranteed, and those that cannot
 

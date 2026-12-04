@@ -9,7 +9,7 @@ OpenTofu code for the push relay on AWS. The decisions are in
 | `modules/aws-lambda-instance` | One app instance in one region: `register` and `push` functions, function URLs (`AWS_IAM`), reserved concurrency, execution roles, resource policies, optional alarms and e-mail notification. The AWS runtime is this one module. |
 | `modules/aws-relay-dashboard` | One CloudWatch dashboard per app showing both functions in both regions. |
 | `modules/aws-edge-principal` | The per-app IAM user of the Cloudflare Worker. No access key. |
-| `modules/aws-account-baseline` | Once per account: GitHub OIDC provider, deploy role, state bucket, 1 USD budget. |
+| `modules/aws-account-baseline` | Once per account: GitHub OIDC provider, deploy role, rotation role, the two permissions boundaries, state bucket, 1 USD budget. |
 | `bootstrap` | The one-time local-state run that creates the baseline. |
 | `live/<app_id>` | The root configuration of one app: both regions, the edge principal, the S3 backend. |
 | `scripts/check-forbidden.sh` | CI guard for forbidden services and anything that would put a key into the state. |
@@ -34,8 +34,9 @@ told them in `RELAY_KEY_TYPES` (names only; the other variables of a function ar
 | `apns-development` | no | yes |
 
 Change the lists with the `register_key_types` and `push_key_types` variables of
-`aws-lambda-instance`. The `kid` is the last path element; the highest sortable
-`kid` signs, the one below it is still accepted (runbook, section 4).
+`aws-lambda-instance`. The `kid` is the last path element. For the three symmetric key types the highest
+activated `kid` signs (a `kid` carries its activation date) and every `kid` present is accepted;
+for the provider keys the highest `kid` in byte order signs (runbook, section 4).
 
 ## Permissions boundaries
 

@@ -53,9 +53,20 @@ pnpm exec wrangler secret delete AWS_SECRET_ACCESS_KEY -c wrangler.<app>.json
 
 `GET /healthz` answers `{"status": "ok" | "degraded" | "down", "credential": "<8 characters>", "regions": {...}}`.
 `credential` is the first 8 characters of `base64url(SHA-256(access key id))` of the key the Worker signs
-with. The access key id is an identifier, not a secret, and the hash cannot be reversed; the secret access
-key never enters it. The key rotation compares it with the same value for each key of the IAM user
+with. The access key id is an identifier, not a secret, and the hash is not a way back to the secret
+access key, which never enters it. The hash is unkeyed, so the value is not a disguise for the id either:
+a guess of the id can be tested against it, and polling it shows when a key was replaced
+([docs/ops/cloudflare-setup.md](../docs/ops/cloudflare-setup.md), section 4). The key rotation compares it with the same value for each key of the IAM user
 (ADR 0002 section 4.1; the owner accepted that it is public, decision 6).
+
+## Rate limiting and the daily request budget
+
+Every request is counted per client address: an IPv4 address as itself, an IPv6 address as its /64.
+The routes that need no signed envelope (`challenge`, `register`, `apps`, `healthz`) have a second,
+tighter bucket when the optional binding `RL_IP_PUBLIC` is set. These limits protect the relay; they
+cannot protect the Free plan's daily Worker budget, because Cloudflare counts a request before the
+Worker runs. What does, and what is left, is in
+[docs/ops/cloudflare-setup.md](../docs/ops/cloudflare-setup.md), sections 3.1 and 8.
 
 ## Logs stay off
 

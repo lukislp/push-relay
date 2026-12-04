@@ -86,6 +86,7 @@ export function fakeLimiter(allow: boolean | ((key: string) => boolean) = true):
 
 export interface FakeLimiters extends Limiters {
   ip: FakeLimiter;
+  ipPublic?: FakeLimiter;
   server: Record<Urgency, FakeLimiter>;
 }
 
@@ -129,9 +130,14 @@ export interface Rig {
   config: AppConfig;
 }
 
-export function rig(options: { config?: Record<string, unknown>; script?: Script; address?: string | null } = {}): Rig {
+export function rig(
+  options: { config?: Record<string, unknown>; script?: Script; address?: string | null; publicLimiter?: boolean } = {},
+): Rig {
   const config = testConfig(options.config);
   const limiters = fakeLimiters();
+  if (options.publicLimiter === true) {
+    limiters.ipPublic = fakeLimiter();
+  }
   const upstream = fakeUpstream(options.script);
   const address = options.address === undefined ? "203.0.113.7" : options.address;
   const deps: Deps = {

@@ -39,25 +39,32 @@ push gateway for Apple's push service, and the environment, directory or cloud
 deployment (`RELAY_FUNCTION=register|push`), and `infra/scripts/build-package.sh`
 packs it for the cloud function. The automated tests run against local fakes of
 the provider, the cloud service and the device proof; the deployed stack has
-been tried end to end with a real device, and `docs/privacy-claims.md` says
+been tried end to end with a real device (a manual check, not a test), so the
+adapters have run against the real services, and `docs/privacy-claims.md` says
 which claims the tests prove and which only the providers can guarantee.
 
 ## Repository layout
 
 ```
 cmd/relay                 wiring only: configuration from the environment, adapters, server
+cmd/rotate                the key rotation tool (docs/rotation-tool.md), run by .github/workflows/rotate-keys.yml
+edge/                     the Cloudflare Worker in front of the relay, TypeScript (edge/README.md)
+infra/                    OpenTofu for AWS: Lambda functions, roles, account baseline (infra/README.md)
 profiles/                 app profiles (profiles/README.md)
 tools/                    vector generator, the function package builder
 internal/core             the domain: no I/O, standard library only
 internal/ports            interfaces: Clock, KeySource, PushGateway, AttestationVerifier
 internal/relay            the application layer: the use cases; imports core and ports only
+internal/rotation         the rotation's domain: the schedule and the rules, no I/O
+internal/rotationports    interfaces of the rotation tool
+internal/rotator          the rotation use case, written against those ports
 internal/adapters/...     implementations of ports and entry points (httpserver, keys, ssmkeys, apns,
-                          appattest, system)
+                          appattest, system; for the rotation tool awsrotate, cfworker, edgeprobe, ghactions)
 internal/architecture     tests that guard the layering
 internal/e2e              end-to-end, security and privacy tests over real HTTP servers
 contract/                 relay.v1 (OpenAPI, JSON Schema, test vectors), Apache-2.0
 clients/                  server and app client libraries, Apache-2.0
-docs/                     architecture notes and decision records (docs/adr/)
+docs/                     architecture notes, runbooks (docs/ops/), decision records (docs/adr/)
 ```
 
 How the layers depend on each other and how CI enforces it:
