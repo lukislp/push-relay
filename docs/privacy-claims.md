@@ -2,7 +2,7 @@
 
 Every sentence of the privacy text about the relay's **code** is backed by code and an automated
 test (ADR 0001, section 11): the tables for the Go binary (claims 1 to 19) and for the edge Worker
-(claims E1 to E4) list the claim, the code that makes it true and the test that fails when it stops
+(claims E1 to E5) list the claim, the code that makes it true and the test that fails when it stops
 being true. Sentences about the **deployed configuration** (AWS, Cloudflare) are listed separately,
 each with the evidence it has: an infrastructure test, a check the owner runs, or a review only. And
 a third group cannot be proven by anything in this repository, because only the provider can
@@ -55,7 +55,8 @@ Tests are in [`edge/test`](../edge/test) (`pnpm test` in `edge/`).
 | --- | --- | --- | --- |
 | E1 | The Worker never hands a raw client IP or a raw server id to the rate limiting service. Every key is `HMAC-SHA-256(secret, domain NUL parts)` truncated to 128 bits, with a secret only the Worker holds. | `edge/src/core/limits.ts` (through the `KeyHasher` port), `edge/src/adapters/keyed-hash.ts` | `abuse.test.ts` "hands the limiter a keyed hash of the client address, never the address" and "counts a verified envelope against a keyed hash of app_id plus server_id, never the raw id"; `keyed-hash.test.ts` "rate limit keys" (stable, domain separated, per secret, 22 base64url characters, none of the input) |
 | E2 | Without the hash secret the Worker serves nothing: a missing or short `RATE_LIMIT_KEY_SECRET` is a deployment error, and a failing hash refuses the request instead of falling back to a raw key. | `edge/src/adapters/env.ts` (`loadRuntime`), `edge/src/core/handler.ts` (`withinLimit`) | `keyed-hash.test.ts` "the worker without its rate limit secret"; `abuse.test.ts` "fails closed when the key hash cannot be made" |
-| E3 | The Worker's code stores nothing and writes no log; nothing identifying goes upstream. | `edge/src` (no storage API, no `console`; allow-listed headers) | `architecture.test.ts` "nothing is stored or printed"; `privacy.test.ts` "privacy: what reaches the relay" and "privacy: nothing is logged" |
+| E3 | The Worker's code stores nothing and writes no log. The request it builds for the relay carries only allow-listed headers (by default `content-type`, `relay-signature` and the SigV4 headers), no client value, and its URL has no query string: the Worker sets no `CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP` or similar header. This is a claim about the request the code builds. Cloudflare may add platform headers (see P5) when it sends that request; the relay ignores them (claim 5) and logs nothing (claim 1, I1). | `edge/src` (no storage API, no `console`; allow-listed headers), `edge/src/core/config.ts` (the forwarding list refuses `cf-`, `x-forwarded-`, `x-real-` and other identifying names) | `architecture.test.ts` "nothing is stored or printed"; `privacy.test.ts` "privacy: what reaches the relay" (header allow-list, no client value anywhere in the outgoing request) and "privacy: nothing is logged"; `config.test.ts` "refuses to forward %s" |
+| E5 | A limiter counts an IPv6 client by its /64 prefix, an IPv4-mapped IPv6 client as its IPv4 address and an IPv4 client as itself, and hands the limiter only the keyed hash (E1) of that unit. | `edge/src/core/limits.ts` (`ipCountingUnit`, `ipLimitKey`, `publicRouteLimitKey`) | `limits.test.ts` ("the unit one IP limiter counts for", "one IPv6 /64 against the router", "tighter per-address bucket of the unsigned routes") |
 | E4 | The committed wrangler template switches Workers Logs and Logpush off explicitly, names no tail consumer, no `workers.dev` address and no storage binding. | `edge/wrangler.json`, `edge/check/log-settings.mjs` | `keyed-hash.test.ts` "the wrangler template switches every log off, explicitly" (includes the cases that must fail); `privacy.test.ts` "the wrangler configuration keeps nothing" |
 
 ## Claims about the deployed configuration
@@ -84,6 +85,7 @@ prove them, and the privacy text must not state them as the publisher's own guar
 | P2 | The WAF rate limiting rule of the runbook (section 3) creates Security Events for the requests it blocks: client IP, path, user agent and country, kept up to 31 days on every plan, Free included. **Owner decision 2026-12-02: the rule is kept, and the privacy text names it openly.** | Cloudflare documentation of Security Events. The rule itself exists only in the dashboard, so no test sees it. |
 | P3 | Cloudflare keeps edge analytics (request counts, status codes) that cannot be switched off. | Cloudflare. |
 | P4 | Apple keeps what its terms say about the device token and the push. AWS keeps function metrics (counts only) and the 90-day management event history. | Apple, AWS. |
+| P5 | When a Worker sends a request to an origin that is not on Cloudflare, Cloudflare adds its own headers to that request; to the best of the documentation these include `CF-Connecting-IP` and `X-Real-IP` (the client's address), `CF-Ray` and `CF-Worker`. The Worker's code does not set them and cannot remove them, so the function URL at AWS may receive the client's address. The relay ignores it (claim 5, `TestTheHandlerReadsNoClientIdentifyingInput`) and Lambda writes no log (I1), but the table below says "Server IP address: Relay (AWS) no" only about what the relay reads and keeps. **Not yet confirmed against a real Worker:** an echo test from a throwaway Worker would settle which headers arrive. | Cloudflare documentation of the headers it adds to a Worker's subrequest; unverified from this repository. |
 
 ## What each party sees
 
@@ -95,7 +97,7 @@ metadata is described.
 | Time, urgency, push type (alert or Live Activity), padded size, TTL, collapse id | yes | yes (in transit) | urgency, type, size, TTL, collapse id; the time of delivery |
 | Key id `kid` of the content key | yes | yes | yes (in the payload) |
 | Server id | yes | yes | no |
-| Server IP address | no (the relay ignores the address the platform passes) | yes | no |
+| Server IP address | not kept: Cloudflare may pass it on to the function URL (P5), the relay ignores it and writes no log | yes | no |
 | Alert device token | yes (it is inside the encrypted ticket, which the relay opens) | **no** (inside the encrypted ticket) | yes |
 | Live Activity push token | yes | **yes, unencrypted** (it crosses Cloudflare in clear) | yes |
 | Alert title and body | no (ciphertext) | no (ciphertext) | no (ciphertext) |
@@ -108,6 +110,8 @@ Notes:
 - The push type is visible to every hop, because the envelope states it and the relay routes by it.
 - On registration Cloudflare also sees the device's IP address; the relay and Cloudflare see the
   App Attest proof.
+- The same holds for every request: Cloudflare sees the sender's address and may add it to the
+  request it sends to AWS (P5). The relay does not read it.
 - AWS is `eu-central-1` and `eu-west-1`; Cloudflare's network and Apple's APNs are global.
 
 ## Claims of the earlier core, for reference
@@ -123,7 +127,8 @@ service, not against the real ones (claims 10 to 19 hold for the code). The depl
 tried end to end with a real device, but that is a manual check, not a test in this register.
 
 - What the push provider, the platform and the edge keep on their side of a request (section "What
-  only the provider can guarantee").
+  only the provider can guarantee"), and which platform headers Cloudflare adds to the Worker's request
+  to AWS (P5).
 - What the cloud key service records of a read (its own audit trail is not under this code's control).
 - The deployed Cloudflare settings: only the owner's check (I5) and the dashboard see them.
 - I2 to I4 are reviews of the infrastructure code without an automated test.

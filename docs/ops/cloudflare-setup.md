@@ -42,10 +42,11 @@ Change these fields and nothing else:
 | `name` | `push-relay-edge-<app>`, unique in the account. |
 | `vars.APP_CONFIG.app_id` | The app id of the relay profile. |
 | `vars.APP_CONFIG.regions` | Exactly two entries, primary first: region name (`eu-central-1`), `register_origin`, `push_origin` (https origins, no path). |
-| `vars.APP_CONFIG.limit_periods` | One window per limiter, 10 or 60 seconds. Must equal the `period` of the matching `ratelimits` entry (a test pins the template; check your copy by eye). |
+| `vars.APP_CONFIG.limit_periods` | One window per limiter, 10 or 60 seconds. Must equal the `period` of the matching `ratelimits` entry (a test pins the template; check your copy by eye). `ip_public` is optional and defaults to `ip`. |
 | `vars.APP_CONFIG.deny_list` | `server_id` values, section 5. |
 | `vars.APP_CONFIG.forward_headers` | Headers that may reach the relay. Default `content-type`, `relay-signature`. The configuration refuses client-identifying names. |
-| `ratelimits[*].namespace_id` | Four positive integers, unique per limiter in the account. Use a different set for each app. |
+| `ratelimits[*].namespace_id` | Five positive integers (four if you leave out `RL_IP_PUBLIC`), unique per limiter in the account. Use a different set for each app. |
+| `ratelimits` entry `RL_IP_PUBLIC` | Optional second per-address limiter for the routes that need no signed envelope (`/v1/challenge`, `/v1/register`, `/v1/apps/<app>`, `/healthz`), never for `/v1/push`. Set it far below `RL_IP`: a device registers once in a while, so a few requests a minute are enough (the template has 10 a minute). Without the binding the Worker works as before and these routes share `RL_IP` with the pushes. See section 8 for why it exists. |
 | `ratelimits[*].simple` | `limit` per `period` per Cloudflare location. The per-server limits carry the numbers of the app's profile (`limits` in `profiles/<app>.json`). **The per-IP limit is checked first, for every request, a signed push included**, and a server sends all its pushes from one address: set `RL_IP` clearly above the sum of the per-server limits, or it becomes the real limit of a server (for the first app: 600 a minute per IP, 60 `normal` and 300 `time_sensitive` per server). |
 | `routes` | Add `"routes": [{ "pattern": "push.example.test/*", "zone_name": "example.test" }]`. |
 
@@ -103,6 +104,34 @@ The rule editor of the Free plan may not offer "Hostname" in its field list; "Ed
 The two layers do different jobs. The WAF rule is a coarse flood guard and cheap. The binding
 inside the Worker counts per app and per verified server and answers with the relay's
 `rate_limited` result and a retry time, which the WAF rule cannot do.
+
+The Worker counts an IPv4 address as itself and an IPv6 address as its /64 (an IPv4-mapped IPv6
+address as the IPv4 address inside it), because one subscriber is handed a whole /64 and could
+otherwise take a fresh bucket with every request. Whether the WAF rule above also aggregates IPv6
+addresses is Cloudflare's behaviour and only visible in the dashboard: read the rule's documentation
+for the "IP" characteristic and, if it counts single addresses, treat the Worker's counter as the only
+IPv6 limit.
+
+### 3.1 A second WAF rule: nothing but the five calls of the contract
+
+A custom rule (Security, WAF, Custom rules; the Free plan has five) that blocks every request which
+is not one of the five calls the Worker serves stops scanners and junk before they reach the Worker,
+so they never spend the daily budget of section 8. Blocked requests are not Worker requests. The rule
+is optional and lives only in the dashboard, so no test sees it:
+
+- When (Edit expression), with your host and app id:
+
+  ```
+  (http.host eq "push.example.test") and not (
+    (http.request.method eq "POST" and http.request.uri.path in {"/v1/challenge" "/v1/register" "/v1/push"})
+    or (http.request.method eq "GET" and http.request.uri.path in {"/healthz" "/v1/apps/example-app"})
+  )
+  ```
+
+- Action: Block.
+
+It does not stop a caller who sends valid-looking calls at a rate the rate limiting rule allows;
+section 8 says what is left of that risk.
 
 ## 4. Secrets without shell history
 
@@ -174,8 +203,17 @@ brought the newer value back. So a rollback of the Worker can silently bring bac
 - Deleting the old key therefore also closes the way back to every deployment that still carries it.
 
 The fingerprint is the first 8 characters of `base64url(SHA-256(access key id))`. It identifies which of the
-user's access keys the Worker signs with and is not secret: it is public in `/healthz`, and it cannot be turned
-back into the id, still less into the secret.
+user's access keys the Worker signs with and is not secret: it is public in `/healthz`. It is an unkeyed hash,
+so it is not a way back to the secret, but it is not a way back to nothing either. An access key id is 20
+characters, of which the first four are the prefix and the rest vary only in part; someone who knows the AWS
+account id can narrow the id down and test a guess against the fingerprint, and a guessed account id can be
+confirmed the same way. The fingerprint also shows the moment a key was replaced to anyone who polls it. The
+secret is never an input, and an access key id alone opens nothing.
+
+Owner decision of 2026-12-04: the AWS account id is treated as public. AWS does not count it as a secret. It
+stays out of the repository and out of logs wherever that is easy (the workflows still mask it), but no
+security property of the relay depends on it staying unknown, and nothing here is written on the assumption
+that it does.
 
 **`RATE_LIMIT_KEY_SECRET`** is the key of the hash behind every key the Worker gives the Rate
 Limiting binding. Cloudflare documents that the key "can be any string" and advises against raw IP
@@ -204,7 +242,8 @@ location and is deleted straight after. Check the names, not the values:
 
 ## 5. The deny list
 
-A denied server is refused after its signature verified and before any limiter or the relay,
+A denied server is refused after its signature verified and before any per-server limiter or the relay
+(the per-address limiters, like every request, have already counted it),
 with HTTP 403 and no body (the contract has no typed result for a denial, so the Worker does not
 invent one; a server reads it as no answer). It matters only for a server that signs correctly;
 garbage is already refused.
@@ -224,7 +263,8 @@ section 5); the deny list stops a server from reaching the relay at all.
 
 ## 6. Rotating the AWS credential
 
-ADR 0001 section 4 and ADR 0002 plan an automated rotation every 90 days. This is the fallback by hand, with no downtime (an IAM user
+ADR 0001 section 4 and ADR 0002 describe the automated rotation, which runs on a schedule (see
+[rotation-tool.md](../rotation-tool.md)). This is the fallback by hand, with no downtime (an IAM user
 can hold two access keys):
 
 1. In AWS, create a second access key for this app's worker user.
@@ -262,7 +302,7 @@ still has the last word:
 - Workers & Pages, the Worker, Observability: Workers Logs shows as disabled.
 - Account Home, Analytics & Logs, Logpush: no job for this Worker.
 - Settings: no tail consumer.
-- `wrangler deploy --dry-run` lists only the bindings you expect (the four rate limits and the
+- `wrangler deploy --dry-run` lists only the bindings you expect (the rate limits and the
   variable).
 - After every deployment, repeat the first check once; a deployment from an old copy of the
   configuration can switch the setting back on.
@@ -299,18 +339,49 @@ relay is best effort, but a silent stop is worse than a noisy one.
 When the count approaches the limit, look at the WAF rule's blocks first: a flood is the likely
 cause. The Paid plan lifts the daily limit; ADR 0001 section 1 reviews the plan at the cut-over.
 
+### The daily budget is the one availability risk the code cannot remove
+
+Every request that reaches the Worker counts against the 100,000 a day, including the ones the Worker
+itself refuses (404, 405, 429): the count is made before the code runs, so no check inside the Worker
+can save budget. A single address that stays below the WAF rule of section 3 (100 requests in 10
+seconds, about 9 a second) would use the whole budget in about three hours, after which every server
+gets error 1027 until midnight UTC. What is done about it, in order of effect:
+
+1. **Section 3.1, the allow-list rule** (dashboard, free): requests outside the five calls never reach
+   the Worker. It leaves the five calls themselves.
+2. **`RL_IP_PUBLIC`** (the Worker, free): the routes that need no signed envelope get their own, much
+   smaller per-address bucket, so an anonymous caller cannot make the relay run a function more than a
+   few times a minute. This protects the relay functions and the register function's concurrency. It
+   does not reduce the Worker request count, for the reason above.
+3. **A tighter WAF rate limiting rule** (dashboard, free, owner option): the single Free-plan rule of
+   section 3 can be lowered, for example to 50 requests in 10 seconds. The cost is that one server
+   cannot send more than that from one address in 10 seconds; check it against the busiest server's
+   per-server limits first.
+4. **Workers Paid** (owner option, not free): lifts the daily limit and has no hard stop.
+
+Remaining risk with 1 and 2 in place: one address can still send valid-looking calls at the rate the
+WAF rule allows and use up the budget in hours. The alert of this section reports it; it does not stop
+it. A deliberate attacker with many addresses is not stopped by any of these on the Free plan.
+
 ## 9. What the Worker reads and answers itself
 
 The Worker follows the wire contract `contract/relay.v1/` (README sections 1, 6 and 7, and the shared
 vectors in `contract/relay.v1/vectors/`, which its tests read directly). It makes only the decisions
 the relay's core would make the same way, so a server sees one contract whichever side answered.
 
-**Body caps**, checked by declared length and again while streaming, before the limiter is touched:
+**Order of the checks.** Plain http (403), then the route allow-list (404, 405), then the declared
+length against the body cap, then the per-address limiters (`RL_IP`, and `RL_IP_PUBLIC` for the routes
+without a signed envelope), and only then is the body read, capped again while streaming. A push is
+then verified (strict structure, signature, deny list, per-server bucket). So an over-cap declared
+length is refused before any limiter; a streamed body that has no declared length is counted by the
+limiter first and refused while it is read.
+
+**Body caps**, checked by declared length before the limiter and again while the body streams:
 
 | Route | Cap | Why |
 | --- | --- | --- |
 | `/v1/push` | 8192 bytes | The relay's own envelope limit. The 4096-byte figure is the provider's payload limit, which applies to the payload a gateway builds, not to the envelope (the largest valid alert is about 5 KB as an envelope). |
-| `/v1/register` | 16384 bytes | The wrapper `{"challenge","request","attestation"\|"assertion"}`: an attestation of up to about 8 KB as base64, the request (at most 4096 bytes) and the challenge (at most 256 characters). To be confirmed against the relay's own cap for that body. |
+| `/v1/register` | 16384 bytes | The wrapper `{"challenge","request","attestation"\|"assertion"}`: an attestation of up to about 8 KB as base64, the request (at most 4096 bytes) and the challenge (at most 256 characters). Equal to the relay's own cap for that body, `core.MaxRegisterBytes` (16384). |
 | `/v1/challenge` | 1024 bytes | A few small fields. |
 
 A body over its cap is answered `rejected` / `too_large`.

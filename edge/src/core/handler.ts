@@ -9,7 +9,7 @@ import {
 import { envelopeRetryClass } from "./retry-class.js";
 import { readRouting, verifySignedEnvelope } from "./envelope.js";
 import { pickHeaders, RESPONSE_HEADER_ALLOWLIST } from "./headers.js";
-import { ipLimitKey, serverLimitKey } from "./limits.js";
+import { ipLimitKey, publicRouteLimitKey, serverLimitKey } from "./limits.js";
 import type { Deps, RateLimiter, UpstreamResult } from "./ports.js";
 import { matchRoute } from "./routes.js";
 import type { Route } from "./routes.js";
@@ -214,6 +214,21 @@ export function createHandler(config: AppConfig, deps: Deps): (request: Request)
     }
     if (!ipVerdict) {
       return toResponse(rateLimited(config.limitPeriods.ip));
+    }
+
+    // The routes that need no signed envelope are the ones an anonymous caller can use to make the
+    // relay run a function, so they get a second, tighter bucket where one is bound.
+    const publicLimiter = deps.limiters.ipPublic;
+    if (route.id !== "push" && publicLimiter !== undefined) {
+      const publicVerdict = await withinLimit(publicLimiter, () =>
+        publicRouteLimitKey(deps.keyHasher, deps.clientAddress(request)),
+      );
+      if (publicVerdict === "unavailable") {
+        return toResponse(unavailable(false));
+      }
+      if (!publicVerdict) {
+        return toResponse(rateLimited(config.limitPeriods.ipPublic));
+      }
     }
 
     if (route.id === "health") {

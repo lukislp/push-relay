@@ -186,6 +186,7 @@ export function parseConfig(input: unknown): AppConfig {
   const periods = raw.limit_periods;
   const serverPeriods = {} as Record<Urgency, LimitPeriodSeconds>;
   let ipPeriod: LimitPeriodSeconds = 60;
+  let ipPublicPeriod: LimitPeriodSeconds = 60;
   if (!isRecord(periods) || !isRecord(periods.server)) {
     problems.push("limit_periods must hold ip and server (one period per urgency)");
     for (const urgency of URGENCIES) {
@@ -193,6 +194,8 @@ export function parseConfig(input: unknown): AppConfig {
     }
   } else {
     ipPeriod = parsePeriod(periods.ip, "limit_periods.ip", problems);
+    ipPublicPeriod =
+      periods.ip_public === undefined ? ipPeriod : parsePeriod(periods.ip_public, "limit_periods.ip_public", problems);
     for (const urgency of URGENCIES) {
       serverPeriods[urgency] = parsePeriod(
         periods.server[urgency],
@@ -212,7 +215,7 @@ export function parseConfig(input: unknown): AppConfig {
   return {
     appId,
     regions: [first, second],
-    limitPeriods: { ip: ipPeriod, server: serverPeriods },
+    limitPeriods: { ip: ipPeriod, ipPublic: ipPublicPeriod, server: serverPeriods },
     denyList,
     forwardHeaders,
     upstreamTimeoutMs,

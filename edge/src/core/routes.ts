@@ -26,7 +26,8 @@ export interface Route {
  * - register: 16 KB. The register body is a wrapper `{"challenge","request","attestation"|
  *   "assertion"}`: an attestation object of up to about 8 KB as base64, the request of at most
  *   4096 bytes and a challenge of at most 256 characters make about 12.6 KB, so 16 KB leaves
- *   headroom without being generous. To be confirmed against the relay's own cap for that body.
+ *   headroom without being generous. It equals the relay's own cap for that body
+ *   (`core.MaxRegisterBytes`, 16384).
  * - app info and health: no body.
  */
 export const BODY_CAPS = {

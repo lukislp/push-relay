@@ -24,6 +24,11 @@ export interface Env {
   RATE_LIMIT_KEY_SECRET: string;
   /** Rate limiting bindings; their counts and windows are set in the wrangler configuration. */
   RL_IP: RateLimiter;
+  /**
+   * Tighter per-address bucket for the routes that need no signed envelope. Optional: a worker
+   * deployed before this binding existed keeps running on `RL_IP` alone.
+   */
+  RL_IP_PUBLIC?: RateLimiter;
   RL_SERVER_NORMAL: RateLimiter;
   RL_SERVER_TIME_SENSITIVE: RateLimiter;
   RL_SERVER_CRITICAL: RateLimiter;
@@ -80,6 +85,8 @@ export function loadRuntime(env: Env): Runtime {
     keyHasher: createKeyHasher(env.RATE_LIMIT_KEY_SECRET),
     limiters: {
       ip: env.RL_IP,
+      // Left out when not bound: the deployment then keeps the single per-address bucket.
+      ...(isLimiter(env.RL_IP_PUBLIC) ? { ipPublic: env.RL_IP_PUBLIC } : {}),
       server: {
         normal: env.RL_SERVER_NORMAL,
         time_sensitive: env.RL_SERVER_TIME_SENSITIVE,

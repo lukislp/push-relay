@@ -23,6 +23,12 @@ export type CredentialFingerprint = () => Promise<string>;
 export interface Limiters {
   /** Unauthenticated traffic, keyed by client address. */
   ip: RateLimiter;
+  /**
+   * A tighter bucket per client address for the routes that cost the relay a function call without
+   * a signed envelope (challenge, register, app info, health). Optional so a deployment that has not
+   * bound it yet keeps working; the push route never uses it.
+   */
+  ipPublic?: RateLimiter;
   /** One bucket per urgency level; none is exempt. */
   server: Record<Urgency, RateLimiter>;
 }

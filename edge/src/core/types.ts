@@ -33,6 +33,8 @@ export interface AppConfig {
   /** Window of each limiter binding. The counts live in the binding itself. */
   limitPeriods: {
     ip: LimitPeriodSeconds;
+    /** Window of the tighter bucket of the unsigned routes; the window of `ip` when not configured. */
+    ipPublic: LimitPeriodSeconds;
     server: Record<Urgency, LimitPeriodSeconds>;
   };
   /** server_id values (base64url of SHA-256 of the public key) that are always refused. */

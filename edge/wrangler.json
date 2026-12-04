@@ -24,6 +24,7 @@
       ],
       "limit_periods": {
         "ip": 60,
+        "ip_public": 60,
         "server": { "normal": 60, "time_sensitive": 60, "critical": 60 }
       },
       "deny_list": [],
@@ -33,6 +34,7 @@
   },
   "ratelimits": [
     { "name": "RL_IP", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } },
+    { "name": "RL_IP_PUBLIC", "namespace_id": "1005", "simple": { "limit": 10, "period": 60 } },
     { "name": "RL_SERVER_NORMAL", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } },
     { "name": "RL_SERVER_TIME_SENSITIVE", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } },
     { "name": "RL_SERVER_CRITICAL", "namespace_id": "1004", "simple": { "limit": 30, "period": 60 } }
