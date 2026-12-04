@@ -128,8 +128,8 @@ pipeline.
    ```
 
    The state is the local file `terraform.tfstate` in that directory (ignored by
-   git). It holds no key material (nothing here handles keys) but it does hold
-   the account id; keep it private.
+   git). It holds no key material (nothing here handles keys); keep it out of the
+   repository anyway, like every state file.
 
 4. Optional: move the bootstrap state into the bucket it created, so it is not
    only on one machine. Create `infra/bootstrap/backend.tf` (git-ignored):
@@ -394,6 +394,11 @@ prints a job's and a step's `env` and `with` values in the log header from the f
 (inside the role ARNs and as `TF_VAR_account_id`). A secret is masked in every log line from the start, so
 `AWS_ACCOUNT_ID`, `AWS_DEPLOY_ROLE_ARN` (section 6) and `AWS_ROTATION_ROLE_ARN` (section 9) are secrets. The
 workflows keep an explicit mask step and the shape checks (12 digits, role ARN) as a second line of defence.
+
+Owner decision of 2026-12-04: the account id is treated as public. It can still be derived (the role id
+`AROA…` that the AWS login action prints, the state bucket name, the git history), and AWS does not count it
+as a secret. The secrets above stay because they cost nothing and keep the logs tidy, but no security
+property of this repository relies on the id staying unknown, and nothing more is done to hide it.
 
 Migrating from variables, in Windows PowerShell 5.1 (run from a checkout of the repository, with `gh` signed in as the
 owner; the commands copy each value from the old variable to the new secret without printing it, then
