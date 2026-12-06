@@ -388,18 +388,17 @@ variables and secrets exist, the workflow stops at its first steps.
 
 ### Why the account id and the role ARNs are secrets
 
-AWS does not count the account id as a secret, but this repository and its Actions logs are public. GitHub
-prints a job's and a step's `env` and `with` values in the log header from the first step on, before any
-`::add-mask::` step can run, and it never masks a variable. The first runs showed the account id in clear text
-(inside the role ARNs and as `TF_VAR_account_id`). A secret is masked in every log line from the start, so
-`AWS_ACCOUNT_ID`, `AWS_DEPLOY_ROLE_ARN` (section 6) and `AWS_ROTATION_ROLE_ARN` (section 9) are secrets. The
-workflows keep an explicit mask step and the shape checks (12 digits, role ARN) as a second line of defence.
+The account id is treated as public (owner decision of 2026-12-04). AWS does not count it as a secret, and it
+can be derived anyway (the role id `AROA...` that the AWS login action prints, the state bucket name, the git
+history). No security property of this repository relies on the id staying unknown, and nothing more is done to
+hide it: if it shows up in a log, nothing needs to be cleaned up.
 
-Owner decision of 2026-12-04: the account id is treated as public. It can still be derived (the role id
-`AROA…` that the AWS login action prints, the state bucket name, the git history), and AWS does not count it
-as a secret. The secrets above stay because they cost nothing and keep the logs tidy, but no security
-property of this repository relies on the id staying unknown, and nothing more is done to hide it.
-
+The values are still stored as secrets for a practical reason: GitHub prints a job's and a step's `env` and
+`with` values in the log header from the first step on, before any `::add-mask::` step can run, and it never
+masks a variable. The first runs showed the id in clear text (inside the role ARNs and as `TF_VAR_account_id`).
+A secret is masked in every log line from the start, so `AWS_ACCOUNT_ID`, `AWS_DEPLOY_ROLE_ARN` (section 6) and
+`AWS_ROTATION_ROLE_ARN` (section 9) are secrets, which keeps the public logs tidy. The workflows keep an explicit
+mask step and the shape checks (12 digits, role ARN) for the same reason.
 Migrating from variables, in Windows PowerShell 5.1 (run from a checkout of the repository, with `gh` signed in as the
 owner; the commands copy each value from the old variable to the new secret without printing it, then
 delete the variable):
@@ -425,8 +424,7 @@ gh variable delete AWS_ROTATION_ROLE_ARN --env rotation-studyatrium -R $repo
 
 If the account id was also set as a repository variable `TF_VAR_account_id` or `AWS_ACCOUNT_ID`, delete that
 too (`gh variable delete NAME -R $repo`). Check the result with `gh secret list -R $repo` (repository) and
-`gh secret list --env production -R $repo`. If an earlier run printed the id, delete the logs of that run
-(`gh run delete <run id> -R $repo`).
+`gh secret list --env production -R $repo`.
 
 One **optional environment variable** also publishes the dashboard under the name `CloudWatch-Default`, which
 the CloudWatch console shows on its Overview home page. CloudWatch allows only one dashboard of that name per
