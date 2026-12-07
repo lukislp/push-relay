@@ -119,3 +119,55 @@ run "a_missing_role_is_rejected" {
 
   expect_failures = [var.function_names_by_region]
 }
+
+run "extra_sections_only_change_the_home_body" {
+  command = plan
+
+  variables {
+    extra_sections = [
+      { title = "Other", region = "eu-west-1", functions = ["other-a", "other-b"] },
+      { title = "Third", region = "us-east-1", functions = ["third-a"] },
+    ]
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_cloudwatch_dashboard.this.dashboard_body).widgets) == 11
+    error_message = "The app's own dashboard never shows extra sections."
+  }
+  assert {
+    condition     = length(jsondecode(output.home_dashboard_body).widgets) == 11 + 6 + 6
+    error_message = "Two extra sections add a header and five rows each."
+  }
+  assert {
+    condition     = jsondecode(output.home_dashboard_body).widgets[17].y == 64 && jsondecode(output.home_dashboard_body).widgets[11].y == 32
+    error_message = "Sections stack below the relay's 32 grid rows, 32 each."
+  }
+  assert {
+    condition = [
+      for m in jsondecode(output.home_dashboard_body).widgets[15].properties.metrics : "${m[3]} ${m[4].region} ${m[4].stat} ${m[4].label}"
+      ] == [
+      "other-a eu-west-1 p50 other-a p50", "other-a eu-west-1 p99 other-a p99",
+      "other-b eu-west-1 p50 other-b p50", "other-b eu-west-1 p99 other-b p99",
+    ]
+    error_message = "Duration reads p50 and p99 per function in the section's region."
+  }
+}
+
+run "home_body_equals_the_dashboard_body_without_sections" {
+  command = plan
+
+  assert {
+    condition     = output.home_dashboard_body == aws_cloudwatch_dashboard.this.dashboard_body
+    error_message = "No sections, no change."
+  }
+}
+
+run "an_extra_section_without_functions_is_rejected" {
+  command = plan
+
+  variables {
+    extra_sections = [{ title = "T", region = "eu-west-1", functions = [] }]
+  }
+
+  expect_failures = [var.extra_sections]
+}

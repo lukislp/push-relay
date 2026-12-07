@@ -10,7 +10,8 @@ locals {
   execution_boundary_arn = "arn:aws:iam::${var.account_id}:policy/${var.name_prefix}-boundary-exec"
   edge_boundary_arn      = "arn:aws:iam::${var.account_id}:policy/${var.name_prefix}-boundary-edge"
 
-  dashboard_body = module.dashboard.dashboard_body
+  # The app dashboard's body plus the optional extra sections; identical to it without any.
+  home_dashboard_body = module.dashboard.home_dashboard_body
 }
 
 module "primary" {
@@ -70,17 +71,18 @@ module "dashboard" {
     (var.primary_region)   = module.primary.function_names
     (var.secondary_region) = module.secondary.function_names
   }
+  extra_sections = var.home_dashboard_extra
 }
 
 # Optional second copy of the dashboard under the name the CloudWatch console shows on its Overview home
-# page. The body is the module's, never a second definition. Only one dashboard of this name can exist per
-# account and region.
+# page. The body is the module's, never a second definition, plus the optional extra sections. Only one
+# dashboard of this name can exist per account and region.
 resource "aws_cloudwatch_dashboard" "home" {
   count    = var.home_dashboard ? 1 : 0
   provider = aws.primary
 
   dashboard_name = "CloudWatch-Default"
-  dashboard_body = local.dashboard_body
+  dashboard_body = local.home_dashboard_body
 }
 
 # IAM is global; the user lives in the primary region's provider.

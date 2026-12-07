@@ -202,3 +202,123 @@ run "no_subscription_until_an_address_is_supplied" {
     error_message = "The plan stays valid without an address and creates no topic."
   }
 }
+
+run "home_dashboard_extra_is_ignored_while_the_home_dashboard_is_off" {
+  command = plan
+
+  variables {
+    app_id = "otherapp"
+    home_dashboard_extra = [
+      { title = "Other project", region = "eu-west-1", functions = ["other-fn-a"] },
+    ]
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_dashboard.home) == 0
+    error_message = "Extra rows alone must not create the CloudWatch-Default dashboard."
+  }
+}
+
+run "home_dashboard_extra_adds_rows_below_the_relay_and_leaves_the_app_dashboard_alone" {
+  command = plan
+
+  variables {
+    app_id         = "otherapp"
+    home_dashboard = true
+    home_dashboard_extra = [
+      { title = "Other project", region = "eu-west-1", functions = ["other-fn-a", "other-fn-b"] },
+    ]
+  }
+
+  assert {
+    condition     = module.dashboard.dashboard_body != module.dashboard.home_dashboard_body
+    error_message = "The home body must differ from the app dashboard's body when extras are given."
+  }
+  assert {
+    condition     = length(jsondecode(aws_cloudwatch_dashboard.home[0].dashboard_body).widgets) == 11 + 6
+    error_message = "The home body is the relay's 11 widgets plus a header and five rows."
+  }
+  assert {
+    condition     = slice(jsondecode(aws_cloudwatch_dashboard.home[0].dashboard_body).widgets, 0, 11) == jsondecode(module.dashboard.dashboard_body).widgets
+    error_message = "The relay's widgets come first and unchanged."
+  }
+  assert {
+    condition     = jsondecode(aws_cloudwatch_dashboard.home[0].dashboard_body).widgets[11].type == "text" && startswith(jsondecode(aws_cloudwatch_dashboard.home[0].dashboard_body).widgets[11].properties.markdown, "# Other project")
+    error_message = "The extra rows start with a header carrying the title."
+  }
+  assert {
+    condition = alltrue([
+      for w in slice(jsondecode(aws_cloudwatch_dashboard.home[0].dashboard_body).widgets, 12, 17) :
+      w.properties.region == "eu-west-1" && w.y >= 34
+      && toset([for m in w.properties.metrics : m[3]]) == toset(["other-fn-a", "other-fn-b"])
+      && alltrue([for m in w.properties.metrics : m[4].region == "eu-west-1"])
+    ])
+    error_message = "Every extra row reads both functions in the entry's region, below the relay's rows."
+  }
+  assert {
+    condition = [
+      for w in slice(jsondecode(aws_cloudwatch_dashboard.home[0].dashboard_body).widgets, 12, 17) : toset([for m in w.properties.metrics : m[4].stat])
+      ] == [
+      toset(["Sum"]), toset(["Sum"]), toset(["Sum"]), toset(["p50", "p99"]), toset(["Maximum"]),
+    ]
+    error_message = "Invocations, Errors and Throttles are sums, Duration is p50 and p99, ConcurrentExecutions is the maximum."
+  }
+}
+
+run "home_dashboard_without_extra_equals_the_app_dashboard" {
+  command = plan
+
+  variables {
+    app_id         = "otherapp"
+    home_dashboard = true
+  }
+
+  assert {
+    condition     = aws_cloudwatch_dashboard.home[0].dashboard_body == module.dashboard.dashboard_body
+    error_message = "With no extras CloudWatch-Default stays byte-identical to the app dashboard."
+  }
+}
+
+run "home_dashboard_extra_rejects_an_empty_title" {
+  command = plan
+
+  variables {
+    app_id               = "otherapp"
+    home_dashboard_extra = [{ title = " ", region = "eu-west-1", functions = ["fn"] }]
+  }
+
+  expect_failures = [var.home_dashboard_extra]
+}
+
+run "home_dashboard_extra_rejects_a_bad_region" {
+  command = plan
+
+  variables {
+    app_id               = "otherapp"
+    home_dashboard_extra = [{ title = "T", region = "Europe", functions = ["fn"] }]
+  }
+
+  expect_failures = [var.home_dashboard_extra]
+}
+
+run "home_dashboard_extra_rejects_empty_or_odd_function_names" {
+  command = plan
+
+  variables {
+    app_id               = "otherapp"
+    home_dashboard_extra = [{ title = "T", region = "eu-west-1", functions = [""] }]
+  }
+
+  expect_failures = [var.home_dashboard_extra]
+}
+
+run "home_dashboard_extra_rejects_no_functions" {
+  command = plan
+
+  variables {
+    app_id               = "otherapp"
+    home_dashboard_extra = [{ title = "T", region = "eu-west-1", functions = [] }]
+  }
+
+  expect_failures = [var.home_dashboard_extra]
+}

@@ -67,6 +67,7 @@ what a deployed function can read, it cannot judge the code that is deployed.
    | `register_reserved_concurrency`, `push_reserved_concurrency` | usually |
    | `alarms`, `alarm_action_arns_*` | optional; on by default (8 alarms); mind the free alarm quota |
    | `home_dashboard` | optional, default `false`; `true` also publishes the dashboard as `CloudWatch-Default` (CloudWatch Overview home page); only one app per account may set it |
+   | `home_dashboard_extra` | optional JSON list, default `[]`; entries `{ title, region, functions }` add a header and the metric rows of other Lambda functions to `CloudWatch-Default` only (needs `home_dashboard = true`); `push-relay-APP` is unchanged |
    | `alarm_email` | sensitive; GitHub environment secret `ALARM_EMAIL`; empty means no subscription |
    | `account_id`, `primary_region`, `secondary_region`, `name_prefix` | no, same account |
 
