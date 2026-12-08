@@ -101,3 +101,27 @@ variable "home_dashboard" {
   default     = false
   nullable    = false
 }
+
+variable "home_dashboard_extra" {
+  description = "Further Lambda functions the CloudWatch-Default dashboard shows below the app's rows, for one overview of several projects in the account. Each entry has a title, a region and the function names, and gets a header and the same metric rows. Only used when home_dashboard is true. Supplied as JSON through the GitHub environment variable TF_VAR_home_dashboard_extra (the workflow turns an unset variable into [])."
+  type = list(object({
+    title     = string
+    region    = string
+    functions = list(string)
+  }))
+  default  = []
+  nullable = false
+
+  validation {
+    condition     = alltrue([for s in var.home_dashboard_extra : length(trimspace(s.title)) > 0])
+    error_message = "Every home_dashboard_extra entry needs a non-empty title."
+  }
+  validation {
+    condition     = alltrue([for s in var.home_dashboard_extra : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", s.region))])
+    error_message = "Every home_dashboard_extra entry needs a region such as eu-west-1."
+  }
+  validation {
+    condition     = alltrue([for s in var.home_dashboard_extra : length(s.functions) > 0 && alltrue([for f in s.functions : can(regex("^[A-Za-z0-9_-]{1,64}$", f))])])
+    error_message = "Every home_dashboard_extra entry needs at least one function, each named with 1-64 letters, digits, hyphens or underscores."
+  }
+}

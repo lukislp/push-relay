@@ -32,3 +32,12 @@ push_reserved_concurrency     = 5
 # Also publish the dashboard as CloudWatch-Default, which the CloudWatch Overview home page shows. Only one
 # app per account may set this. The pipeline reads the GitHub environment variable TF_VAR_home_dashboard.
 # home_dashboard = true
+# Show other projects' Lambda functions on CloudWatch-Default too, below the app's rows (needs home_dashboard).
+# The pipeline reads the GitHub environment variable TF_VAR_home_dashboard_extra as JSON.
+# home_dashboard_extra = [
+#   {
+#     title     = "Voice bridge (StudyAtrium)"
+#     region    = "eu-west-1"
+#     functions = ["voice-bridge-studyatrium-skill", "voice-bridge-studyatrium-link"]
+#   },
+# ]

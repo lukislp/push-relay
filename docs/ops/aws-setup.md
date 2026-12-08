@@ -436,6 +436,36 @@ permissions later"):
 gh variable set TF_VAR_home_dashboard --env production --body true
 ```
 
+`CloudWatch-Default` can also show other projects of the account below the app's rows, for one overview of
+everything. The optional environment variable `TF_VAR_home_dashboard_extra` is a JSON list; each entry has a
+`title`, a `region` and the Lambda `functions`, and is only used while `TF_VAR_home_dashboard` is true.
+Unset means `[]`. For the voice bridge (the function names are `voice-bridge-APP-skill` and
+`voice-bridge-APP-link`; it runs in `eu-west-1` only):
+
+```json
+[
+  {
+    "title": "Voice bridge (StudyAtrium)",
+    "region": "eu-west-1",
+    "functions": ["voice-bridge-studyatrium-skill", "voice-bridge-studyatrium-link"]
+  }
+]
+```
+
+In PowerShell 5.1 pipe the JSON through standard input. A single-quoted here-string keeps every quote, and
+a pipe avoids the argument parsing that strips quotes from a `--body` value (`gh variable set` has no
+`--body-file`; without `--body` it reads standard input):
+
+```powershell
+$json = @'
+[{"title":"Voice bridge (StudyAtrium)","region":"eu-west-1","functions":["voice-bridge-studyatrium-skill","voice-bridge-studyatrium-link"]}]
+'@
+$json | gh variable set TF_VAR_home_dashboard_extra --env production -R lukislp/push-relay
+```
+
+Run Deploy infra afterwards. The plan shows one in-place update, of `CloudWatch-Default` (its body gains a
+header and five rows per entry), and nothing else.
+
 Two **optional environment secrets** switch on the alarm notification. They are secrets, not
 variables, because the repository and its Actions logs are public:
 
@@ -464,7 +494,14 @@ the secondary region's metrics through the per-metric `region` option). Period 5
 Lambda metrics only: no log group, no custom metric.
 
 With `TF_VAR_home_dashboard=true` the same dashboard body is also published as `CloudWatch-Default`, the
-dashboard the CloudWatch Overview home page shows.
+dashboard the CloudWatch Overview home page shows. `TF_VAR_home_dashboard_extra` appends further Lambda
+functions to that copy only: per entry a header with its title, then the same five metric rows (sums, p50
+and p99, maximum; 5 minutes) with one series per function, read from the entry's region. `push-relay-APP`
+itself never changes, and without entries `CloudWatch-Default` is identical to it. No IAM permission is
+needed: the deploy role already manages `CloudWatch-Default`, and a dashboard reads the metrics with the
+viewer's own rights. This stays within the free tier: still one dashboard per app plus `CloudWatch-Default`
+(for example `push-relay-studyatrium`, `voice-bridge-studyatrium` and `CloudWatch-Default` are three), and
+no new alarm.
 
 Alarms (per function and region, 5-minute period, `treat_missing_data = notBreaching`):
 

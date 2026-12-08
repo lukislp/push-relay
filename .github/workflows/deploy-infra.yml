@@ -24,6 +24,8 @@ name: Deploy infra
 #                                      public_host is the host name servers sign)
 #   TF_VAR_home_dashboard   optional, true or false (unset means false): also publish the dashboard as
 #                           CloudWatch-Default, the CloudWatch Overview home page; one app per account
+#   TF_VAR_home_dashboard_extra   optional JSON list (unset means []): further Lambda functions shown on
+#                           CloudWatch-Default below the app's rows, [{"title":..,"region":..,"functions":[..]}]
 # Environment secrets (optional; the repository and its logs are public):
 #   ALARM_EMAIL                  address of the alarm e-mail subscription (TF_VAR_alarm_email, sensitive:
 #                                plans show it as a sensitive value); empty creates no subscription
@@ -81,6 +83,8 @@ jobs:
       TF_VAR_push_reserved_concurrency: ${{ vars.TF_VAR_push_reserved_concurrency }}
       # Optional bool: an unset variable is an empty string, which is no bool, so default it to false.
       TF_VAR_home_dashboard: ${{ vars.TF_VAR_home_dashboard || 'false' }}
+      # Optional JSON list: an unset variable is an empty string, which is no list, so default it to [].
+      TF_VAR_home_dashboard_extra: ${{ vars.TF_VAR_home_dashboard_extra || '[]' }}
       # Secrets, not variables: the repository and its logs are public. Both are optional.
       TF_VAR_alarm_email: ${{ secrets.ALARM_EMAIL }}
       PLAN_PASSPHRASE: ${{ secrets.PLAN_ENCRYPTION_PASSPHRASE }}
@@ -277,6 +281,8 @@ jobs:
       TF_VAR_push_reserved_concurrency: ${{ vars.TF_VAR_push_reserved_concurrency }}
       # Optional bool: an unset variable is an empty string, which is no bool, so default it to false.
       TF_VAR_home_dashboard: ${{ vars.TF_VAR_home_dashboard || 'false' }}
+      # Optional JSON list: an unset variable is an empty string, which is no list, so default it to [].
+      TF_VAR_home_dashboard_extra: ${{ vars.TF_VAR_home_dashboard_extra || '[]' }}
       # Secrets, not variables: the repository and its logs are public. Both are optional.
       TF_VAR_alarm_email: ${{ secrets.ALARM_EMAIL }}
       PLAN_PASSPHRASE: ${{ secrets.PLAN_ENCRYPTION_PASSPHRASE }}
