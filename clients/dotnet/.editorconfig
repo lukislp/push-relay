@@ -1,5 +1,5 @@
 # C# style of the .NET client library. `dotnet format --verify-no-changes` (job
-# clients-dotnet-lint) reads these settings. Close to the .NET defaults and to lukislp/studylife.
+# clients-dotnet-lint) reads these settings. Close to the .NET defaults and to lukislp/studyatrium.
 # The repository root .editorconfig still applies (LF, UTF-8, final newline).
 
 [*.{cs,csx}]

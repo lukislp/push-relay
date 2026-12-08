@@ -1,6 +1,6 @@
 <Project>
   <!--
-    Conventions mirror lukislp/studylife (Directory.Build.props): warnings are errors, nullable and
+    Conventions mirror lukislp/studyatrium (Directory.Build.props): warnings are errors, nullable and
     implicit usings on, NuGet lock files with locked restore on CI, deterministic builds on CI.
   -->
   <PropertyGroup>
