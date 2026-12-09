@@ -694,6 +694,7 @@ never decrypts; it only checks the shape of `e` (6.3). This section is for the l
   | --- | --- | --- |
   | `title` | string, optional | The title of the notification. |
   | `body` | string, optional | The body of the notification. |
+  | `dest` | string, optional | The destination name: which page of the app a tap on the notification opens. |
   | `id` | string, **required** | The `id` of the envelope this content travels in: 22 characters of `b64` (16 bytes). |
 
   At least one of `title` and `body` is present. A reader ignores every other member (forward
@@ -701,13 +702,22 @@ never decrypts; it only checks the shape of `e` (6.3). This section is for the l
   `id` is missing, is not a string or is not of the syntax of an envelope `id`, when neither `title` nor
   `body` is present, when `title` or `body` is present but not a string, or when the JSON rules of section 1
   are broken (invalid UTF-8, a duplicate member at any depth, a `null` member, more than 16 levels). A writer
-  emits the members in ascending order of their names (`body`, `id`, `title`), as the vectors do, and encodes
-  strings with the minimal escapes (`"`, `\`, control characters), non-ASCII text as UTF-8.
+  emits the members in ascending order of their names (`body`, `dest`, `id`, `title`), as the vectors do, and
+  encodes strings with the minimal escapes (`"`, `\`, control characters), non-ASCII text as UTF-8.
+
+  **`dest`.** `dest` is a short destination NAME, never a URL: 1 to 32 characters from `a-z`, `0-9` and `-`,
+  starting with a letter. The app maps the name through its own allowlist; a name it does not know means
+  "just open the app". Opening a page MUST NOT start an action. The relay never sees `dest`: it is inside
+  the ciphertext, like the rest of the content. A reader that does not know `dest`, or finds one that is
+  invalid (not a string, or outside the format), ignores `dest` only: it never refuses the whole alert
+  because of it. A writer writes `dest` only when it has one, and never an invalid one. `dest` counts
+  toward the padded size limit below. Older apps ignore it as an unknown member, so it needs no new
+  contract version.
 - **Padding.** The plaintext is padded with trailing spaces (0x20) to the next multiple of 256 bytes. Spaces
   after the closing brace are insignificant whitespace in JSON, so the padded text still parses to the same
   value, with no length prefix and no ambiguity. A compact plaintext that is already a multiple of 256 bytes
   gets no padding. The padded plaintext is at most **2560 bytes** (10 blocks of 256); an encrypter MUST refuse
-  a longer one. `title` and `body` have no limit of their own: they share the 2560 bytes with `id` and the
+  a longer one. `title` and `body` have no limit of their own (`dest` has its 32 characters): they share the 2560 bytes with `id` and the
   JSON syntax, and the length counts the bytes of the compact text (UTF-8, after escaping). The longest body
   a plaintext of `body` and `id` alone can carry is 2520 bytes of compact text.
 - A decrypter authenticates first and parses the padded text as JSON second.
@@ -717,7 +727,9 @@ never decrypts; it only checks the shape of `e` (6.3). This section is for the l
   without app code; the profile limits what it may contain (6.4).
 
 Vectors: `vectors/content.json`: `encrypt` holds contents a reader accepts (every one carries `id` and at
-least one of `title` and `body`; one has an unknown member that is ignored; `maximum` is exactly 2560 bytes),
+least one of `title` and `body`; one has an unknown member that is ignored; `with_dest` and `dest_longest` carry a valid `dest`; the
+`dest_*_ignored` cases carry a `dest` of the wrong format or type that a reader ignores while it accepts the
+rest; `maximum` is exactly 2560 bytes),
 `decrypt_fail` holds ciphertexts that MUST NOT authenticate, and `reader_reject` holds ciphertexts that
 authenticate but whose plaintext a reader MUST refuse (no `id`, an `id` of the wrong type or syntax, neither
 `title` nor `body`, a member of the wrong type, `null`, a duplicate member).

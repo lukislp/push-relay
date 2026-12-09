@@ -100,7 +100,7 @@ metadata is described.
 | Server IP address | not kept: Cloudflare may pass it on to the function URL (P5), the relay ignores it and writes no log | yes | no |
 | Alert device token | yes (it is inside the encrypted ticket, which the relay opens) | **no** (inside the encrypted ticket) | yes |
 | Live Activity push token | yes | **yes, unencrypted** (it crosses Cloudflare in clear) | yes |
-| Alert title and body | no (ciphertext) | no (ciphertext) | no (ciphertext) |
+| Alert title and body, and an optional destination name (which page a tap opens) | no (ciphertext) | no (ciphertext) | no (ciphertext) |
 | Live Activity state | yes, unencrypted | yes, unencrypted | yes |
 
 Notes:

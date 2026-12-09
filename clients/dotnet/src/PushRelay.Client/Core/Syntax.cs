@@ -19,6 +19,14 @@ internal static class Syntax
         return s is { Length: >= 1 and <= 32 } && s.All(IsB64Char);
     }
 
+    /// <summary>A destination name (README section 9): 1 to 32 characters of a-z 0-9 -, starting with a letter.</summary>
+    public static bool IsDestination(string? s)
+    {
+        return s is { Length: >= 1 and <= 32 }
+            && s[0] is >= 'a' and <= 'z'
+            && s.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-');
+    }
+
     public static bool IsB64Char(char c)
     {
         return c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '_';

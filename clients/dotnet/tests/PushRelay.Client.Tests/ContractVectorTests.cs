@@ -89,17 +89,23 @@ public class ContractVectorTests
             // The public path: the library builds the plaintext itself and takes the nonce from the source.
             using JsonDocument plain = JsonDocument.Parse(plaintext);
             JsonElement envelopeId = plain.RootElement.GetProperty("id");
+            bool hasDest = plain.RootElement.TryGetProperty("dest", out JsonElement destElement);
             if (!plain.RootElement.TryGetProperty("title", out JsonElement title)
                 || !plain.RootElement.TryGetProperty("body", out _)
-                || plain.RootElement.EnumerateObject().Count() != 3)
+                || plain.RootElement.EnumerateObject().Count() != (hasDest ? 4 : 3)
+                || (hasDest && !(destElement.ValueKind == JsonValueKind.String && Syntax.IsDestination(destElement.GetString()))))
             {
-                // The library always writes title, body and id and nothing else; the vectors with one
-                // of the two texts or with an unknown member are covered by the fixed-nonce check above.
-                Assert.True(name is "maximum" or "title_only" or "body_only" or "unknown_member_ignored", $"case {name}");
+                // The library writes title, body, id and a valid dest when there is one, and nothing else;
+                // the vectors with one of the two texts, with an unknown member or with an invalid dest
+                // (a writer never writes one) are covered by the fixed-nonce check above.
+                Assert.True(
+                    name is "maximum" or "title_only" or "body_only" or "unknown_member_ignored"
+                        or "dest_wrong_format_ignored" or "dest_too_long_ignored" or "dest_not_a_string_ignored",
+                    $"case {name}");
                 continue;
             }
 
-            var content = new AlertContent(title.GetString()!, plain.RootElement.GetProperty("body").GetString()!);
+            var content = new AlertContent(title.GetString()!, plain.RootElement.GetProperty("body").GetString()!, hasDest ? destElement.GetString() : null);
             Assert.Equal(plaintext, AlertContentCipher.BuildPlaintext(content, envelopeId.GetString()!));
             var random = new ScriptedRandom(nonce);
             Assert.True(c.GetProperty("e").GetString() == AlertContentCipher.Encrypt(key, app, envelopeId.GetString()!, content, random), $"case {name}");
@@ -120,7 +126,36 @@ public class ContractVectorTests
             Assert.Equal(plain.RootElement.TryGetProperty("title", out JsonElement t) ? t.GetString() : null, alert.Title);
             Assert.Equal(plain.RootElement.TryGetProperty("body", out JsonElement b) ? b.GetString() : null, alert.Body);
             Assert.Equal(plain.RootElement.GetProperty("id").GetString(), alert.Id);
+
+            // dest: the name when it is a string of the right format, otherwise null; never a refusal.
+            string? expectedDest = plain.RootElement.TryGetProperty("dest", out JsonElement d)
+                && d.ValueKind == JsonValueKind.String
+                && Syntax.IsDestination(d.GetString())
+                    ? d.GetString()
+                    : null;
+            Assert.Equal(expectedDest, alert.Destination);
         }
+    }
+
+    [Fact]
+    public void ContentVectorsTheDestCasesCoverAValidAnAbsentAndEveryInvalidDest()
+    {
+        using JsonDocument doc = Vectors.Load("content.json");
+        var valid = new List<string>();
+        var invalid = new List<string>();
+        foreach (JsonElement c in doc.RootElement.GetProperty("encrypt").EnumerateArray())
+        {
+            using JsonDocument plain = JsonDocument.Parse(c.GetProperty("plaintext_json").GetString()!);
+            if (!plain.RootElement.TryGetProperty("dest", out JsonElement d))
+            {
+                continue;
+            }
+
+            (d.ValueKind == JsonValueKind.String && Syntax.IsDestination(d.GetString()) ? valid : invalid).Add(c.GetProperty("name").GetString()!);
+        }
+
+        Assert.Equal(["with_dest", "dest_longest"], valid);
+        Assert.Equal(["dest_wrong_format_ignored", "dest_too_long_ignored", "dest_not_a_string_ignored"], invalid);
     }
 
     [Fact]
