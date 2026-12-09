@@ -13,7 +13,7 @@ implements identically are in [BEHAVIOUR.md](BEHAVIOUR.md).
 
 There is no app-side library here. The app-side reference implementation (registration, renewal,
 reading the answers, opening alert content) lives in the app repository for now:
-[`lukislp/studylife-app`](https://github.com/lukislp/studylife-app), `src/StudyLife.App.Core/Relay/`.
+[`lukislp/studyatrium-app`](https://github.com/lukislp/studyatrium-app), `src/StudyLife.App.Core/Relay/`.
 A shared app-side library in this directory may follow. What an app does with the relay's answers is
 part of the contract ([`relay.v1`](../contract/relay.v1/README.md), sections 4.5, 7.3 and 9).
 

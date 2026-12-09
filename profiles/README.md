@@ -23,7 +23,7 @@ in CI. The file name is the app id.
 | urgency without `critical` | owner decision 2026-11-30 |
 | `alert_keys` `phase.focus` and `phase.break`, three numeric arguments each (round, total rounds, minutes of the phase) | owner decision 2026-11-30: a timer phase change is announced with fixed texts and numbers, without the name of the timer mode. The key names and the naming rule are a proposal of the author of the file. With the rule in `delivery_settings` the app's string table needs `liveactivity.phase.focus.title`, `liveactivity.phase.focus.body`, `liveactivity.phase.break.title` and `liveactivity.phase.break.body`; title and body receive the same three arguments as strings. |
 | bounds of the numeric state fields | a proposal of the author of the file, not an owner decision: a phase of at most one day, at most 1000 rounds |
-| bundle id `app.studylife.mobile` | `lukislp/studylife-app`, `README.md` ("app.studylife.mobile: iOS app, also the Mac Catalyst app") and `scripts/apple/entitlements/ios-app.plist` |
+| bundle id `app.studylife.mobile` | `lukislp/studyatrium-app`, `README.md` ("app.studylife.mobile: iOS app, also the Mac Catalyst app") and `scripts/apple/entitlements/ios-app.plist` |
 | push types `alert`, `background`, `liveactivity` | requested for the first app |
 | push-to-start off, no free-text Live Activity fields | requested for the first app |
 | Live Activity state fields | `native/ios-liveactivity/TimerActivityAttributes.swift` in the same repository (read at commit `7ce8ec2`) |
