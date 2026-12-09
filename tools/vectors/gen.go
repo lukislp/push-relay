@@ -590,6 +590,16 @@ func genContent() any {
 		mk("body_only", "A body without a title is a content.", "alert", "c1", withID(map[string]any{"body": "Only a body"})),
 		mk("unknown_member_ignored", "A member the contract does not define is ignored by the reader, for forward compatibility.", "alert", "c1",
 			withID(map[string]any{"title": "Hello", "body": "World", "future": map[string]any{"x": 1}})),
+		mk("with_dest", "The optional dest member: a destination name (1 to 32 characters of a-z 0-9 -, starting with a letter) that tells the app which page a tap opens. Members in ascending order: body, dest, id, title.", "alert", "c1",
+			withID(map[string]any{"title": "Mowing finished", "body": "The front lawn is done.", "dest": "mower-map"})),
+		mk("dest_longest", "A dest of 32 characters is valid.", "alert", "c1",
+			withID(map[string]any{"title": "Hello", "body": "World", "dest": "a" + strings.Repeat("b-0", 10) + "z"})),
+		mk("dest_wrong_format_ignored", "A dest outside the format (here an upper-case letter and a slash) is ignored by the reader; the rest of the content is accepted.", "alert", "c1",
+			withID(map[string]any{"title": "Hello", "body": "World", "dest": "Map/Zones"})),
+		mk("dest_too_long_ignored", "A dest of 33 characters is ignored by the reader.", "alert", "c1",
+			withID(map[string]any{"title": "Hello", "body": "World", "dest": "a" + strings.Repeat("b", 32)})),
+		mk("dest_not_a_string_ignored", "A dest that is not a string is ignored by the reader; it never makes the whole alert fail.", "alert", "c1",
+			withID(map[string]any{"title": "Hello", "body": "World", "dest": 7})),
 	}
 	type neg struct {
 		Name        string `json:"name"`
@@ -661,7 +671,7 @@ func genContent() any {
 		"Content encryption of alert bodies (README, 'Content encryption'). e = b64(nonce(12) || ciphertext || tag(16)); AES-256-GCM; AAD = app_id || 0x00 || type || 0x00 || kid; the plaintext is compact JSON padded with trailing spaces (0x20) to a multiple of 256 bytes, at most 2560. " +
 			"The relay never decrypts; these vectors are for the server and app libraries. A decrypter authenticates, then parses the padded text as JSON: trailing spaces are insignificant whitespace. " +
 			"encrypt: contents a reader accepts. decrypt_fail: ciphertexts that must not authenticate. reader_reject: ciphertexts that authenticate but whose plaintext a reader must refuse.",
-		"A JSON object with the string members title and body (each optional, at least one present) and the string member id (required: the envelope's id, 22 characters of b64). " +
+		"A JSON object with the string members title and body (each optional, at least one present), the optional string member dest (a destination name of 1 to 32 characters of a-z 0-9 -, starting with a letter; a reader ignores a dest of the wrong type or format and keeps the rest) and the string member id (required: the envelope's id, 22 characters of b64). " +
 			"Members it does not define are ignored. The JSON rules of README section 1 apply: no duplicate member at any depth, no null member. The compact object is at most 2560 bytes.",
 		"spaces (0x20) after the closing brace of the compact JSON object",
 		cases,

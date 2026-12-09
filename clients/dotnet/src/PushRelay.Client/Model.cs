@@ -277,9 +277,31 @@ public sealed class AlertContent
         Body = body;
     }
 
+    /// <summary>Creates the content with a destination: the page a tap on the notification opens (README section 9).</summary>
+    /// <param name="title">The title.</param>
+    /// <param name="body">The body text.</param>
+    /// <param name="destination">
+    /// A destination NAME, never a URL: 1 to 32 characters of a-z 0-9 -, starting with a letter. The app maps it
+    /// through its own allowlist. <see langword="null"/> writes no <c>dest</c> member.
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> is not <see langword="null"/> and not of that syntax.</exception>
+    public AlertContent(string title, string body, string? destination)
+        : this(title, body)
+    {
+        if (destination is not null && !Syntax.IsDestination(destination))
+        {
+            throw new ArgumentException("A destination is 1 to 32 characters of a-z, 0-9 and -, starting with a letter.", nameof(destination));
+        }
+
+        Destination = destination;
+    }
+
     /// <summary>The title.</summary>
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     public string Title { get; }
+
+    /// <summary>The destination name, or <see langword="null"/> when there is none.</summary>
+    public string? Destination { get; }
 
     /// <summary>The body text.</summary>
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
@@ -292,12 +314,20 @@ public sealed class AlertContent
 /// <summary>A decrypted alert (what the app side reads; used by tests and by a future app-side port).</summary>
 public sealed class DecryptedAlert
 {
-    internal DecryptedAlert(string? title, string? body, string? id)
+    internal DecryptedAlert(string? title, string? body, string? id, string? destination = null)
     {
         Title = title;
         Body = body;
         Id = id;
+        Destination = destination;
     }
+
+    /// <summary>
+    /// The destination name, or <see langword="null"/> when the sender left it out or sent one that is not of
+    /// the syntax of README section 9 (a reader ignores an invalid destination and keeps the rest). The app maps
+    /// it through its own allowlist; an unknown name means "just open the app".
+    /// </summary>
+    public string? Destination { get; }
 
     /// <summary>The title, or <see langword="null"/> when the sender left it out.</summary>
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]

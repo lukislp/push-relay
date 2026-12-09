@@ -1,7 +1,7 @@
 {
   "warning": "TEST ONLY. Every key, seed, token and nonce in this file is derived from a public label and protects nothing. Produced by tools/vectors; do not edit by hand.",
   "description": "Content encryption of alert bodies (README, 'Content encryption'). e = b64(nonce(12) || ciphertext || tag(16)); AES-256-GCM; AAD = app_id || 0x00 || type || 0x00 || kid; the plaintext is compact JSON padded with trailing spaces (0x20) to a multiple of 256 bytes, at most 2560. The relay never decrypts; these vectors are for the server and app libraries. A decrypter authenticates, then parses the padded text as JSON: trailing spaces are insignificant whitespace. encrypt: contents a reader accepts. decrypt_fail: ciphertexts that must not authenticate. reader_reject: ciphertexts that authenticate but whose plaintext a reader must refuse.",
-  "plaintext_layout": "A JSON object with the string members title and body (each optional, at least one present) and the string member id (required: the envelope's id, 22 characters of b64). Members it does not define are ignored. The JSON rules of README section 1 apply: no duplicate member at any depth, no null member. The compact object is at most 2560 bytes.",
+  "plaintext_layout": "A JSON object with the string members title and body (each optional, at least one present), the optional string member dest (a destination name of 1 to 32 characters of a-z 0-9 -, starting with a letter; a reader ignores a dest of the wrong type or format and keeps the rest) and the string member id (required: the envelope's id, 22 characters of b64). Members it does not define are ignored. The JSON rules of README section 1 apply: no duplicate member at any depth, no null member. The compact object is at most 2560 bytes.",
   "padding": "spaces (0x20) after the closing brace of the compact JSON object",
   "encrypt": [
     {
@@ -94,6 +94,71 @@
       "padded_length": 256,
       "aad_hex": "6578616d706c652d61707000616c657274006331",
       "e": "fgzhRYs4-o0TmwXEQFU4Vl7SAT5rtsiDfx_v5B24gQmLsSQx3LQH_Fsf8a-L4mivbw0SFNV6YXi0eyyp5D2U5DVUalZGg0YXIjUipn3FMzohi54SvJwNFNe-1KkvQqeovL7RlIil-guy7G3jKeOwYMPmd7zsQkx0grmK6X4r8bKNR1-unYxH22MCYGFYSOufDxYP1R-DOK0YbzH5hPd4E5m1HT1fAzFgXrLleYyOxoK5oNkm2s2sYHdxE5GnNmj6VY8dClqNRi1Il7YZg_lIoLJtj5l8IDaxBHu-3lPlVUPJP76LZn8SdCuZ70u7Hvaz7WMbNHzOp5SHpTeNdhuxICO_rRyvNou_injaH14VHwyxo0poSarbv9l8wrY"
+    },
+    {
+      "name": "with_dest",
+      "description": "The optional dest member: a destination name (1 to 32 characters of a-z 0-9 -, starting with a letter) that tells the app which page a tap opens. Members in ascending order: body, dest, id, title.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "bf22ceb40c8203b11584fb5c",
+      "plaintext_json": "{\"body\":\"The front lawn is done.\",\"dest\":\"mower-map\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\",\"title\":\"Mowing finished\"}",
+      "padded_length": 256,
+      "aad_hex": "6578616d706c652d61707000616c657274006331",
+      "e": "vyLOtAyCA7EVhPtcRTRjN-4MLhsznT6hzJrIvLmzDjY-0PY7OwNHC34jOjs7vTqwCkRj-U2KZRNC2KEkhVX28kvtktjP_vLc2PO_YYEDOX1DJAb-O9TrXOx_oGsPYrFI7G-FXGDXYKoWGstBksdU5StMKauK_Gk64_AaYjYsG40q0-pgnn3j1-1CRMJ7JwRBZ9G1w5HDpqzqwYIt-_QEj7JWJuBmQRWIik9uWjfNBu8OZxGOzg1wXqB02kG5Oy1L1TRN2zBSr48SLdt2jwdkARHkC6-mwOYvMbaFwYhWoDh4rixJzwc3PGDgYi2O4X_max97Sh88EmWOsLQ7J0rZ5LTDUOUDTlEkPN0ehBAZo0VcvT2bLwyC2t6GWsA"
+    },
+    {
+      "name": "dest_longest",
+      "description": "A dest of 32 characters is valid.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "bd12de95e813c726563d3545",
+      "plaintext_json": "{\"body\":\"World\",\"dest\":\"ab-0b-0b-0b-0b-0b-0b-0b-0b-0b-0z\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\",\"title\":\"Hello\"}",
+      "padded_length": 256,
+      "aad_hex": "6578616d706c652d61707000616c657274006331",
+      "e": "vRLelegTxyZWPTVFbt_uT0JL70ZwqMWUP5FG00TRHOmSHLbCni-uw2IQ9qL-MVXH07WFyqwGHrM04S1JN8HYpu_v6lZ3WHcghzSNVlhP0pcgIWFcirr7Pnw0v4uys1Lha4Ra0I5W-NEq8-k6HzAAy6hzkX3-tfku2R3wTMFuSeHdKqoKkgGeEZ4ibLAQEsBHee8Y9yTInIUQsTi4Lw56e2IRwzQjMMBqsKaO3b3i0SrINHkHhqKYOCxFzpAiVkyvSvZrluHqF_OqioITfhzFvhc3Dc3odzVKmJ6I-eVMSPZ3SU5-deFUBolkcUTQUxCgRYCqbxIb73rhu-Ykyj9cP1k9LnMN_OMIIyuZ1N5JK5vA_7wUfZBhqMF54gI"
+    },
+    {
+      "name": "dest_wrong_format_ignored",
+      "description": "A dest outside the format (here an upper-case letter and a slash) is ignored by the reader; the rest of the content is accepted.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "ffeda893bbe3aba0cba5cb0b",
+      "plaintext_json": "{\"body\":\"World\",\"dest\":\"Map/Zones\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\",\"title\":\"Hello\"}",
+      "padded_length": 256,
+      "aad_hex": "6578616d706c652d61707000616c657274006331",
+      "e": "_-2ok7vjq6DLpcsLMQOXX8F8tzlLPesS77cR97m9Sl7zyEe77kF33MfWrGZTrJbgkovNVktV1ySzx_tluc-cHscwmGuVdGiPnow9ibghHVm24VDnbv87gkeRaM93WO7SgcP5Z0ZWHDv5NsQMxsJkaBYiV9Xl1j9a-NSQpGPdNTWCr6t9MyYLtTa5_125fPQ3tCoFaZhekWgCuJM6z3G3MeEkjDziGnJ-zq3SAgL01mQJvqm8XENLGQTUL2srrDinyfXUdtiaZaHkdoA1bTA5uMJf3jYLFNA7Ejqc7haxoG4Pa3tMaG6jnUPNz_Ephiaxo582Y1T6kamcFD-K95hkD-_4L6PIiJghOfM35DeLaDf3NBMuFI7_O7t_3o4"
+    },
+    {
+      "name": "dest_too_long_ignored",
+      "description": "A dest of 33 characters is ignored by the reader.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "d20ce32b92490c30d502b26a",
+      "plaintext_json": "{\"body\":\"World\",\"dest\":\"abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\",\"title\":\"Hello\"}",
+      "padded_length": 256,
+      "aad_hex": "6578616d706c652d61707000616c657274006331",
+      "e": "0gzjK5JJDDDVArJqcEx_fHvZOwEN3OUZT0LbLUWcRcb-pCnzqbNojuoc4Cbs4-50tlMfVq5LuYpWPBZBMRUHcv7CZ4JD3NaehpTo94CT3ihXiRPGuvRnhWt9jj5rfDMqhxZvDWFbwyROL3l3K2sicDOhvJv6aRp9vynMmMnrHf96I3-2w85781N5SENGUQgF46kZIu2zwdQ_AnfBtwOkKOeLVWIEeQn9QwG0M73LHjxOr2ymqs2gnUAS3kSXFZAGFT7QGeCLw9Yec_hb-56Q9keTfLRFmx_ZoIOoCVObVVKLS6ilY5D2Qod4Wb2WkOVLlyRBfxfM0S03iL36Kw-qW7fXL42wI2YlMDao35iFEKz67WCdgLE3HXgT7BA"
+    },
+    {
+      "name": "dest_not_a_string_ignored",
+      "description": "A dest that is not a string is ignored by the reader; it never makes the whole alert fail.",
+      "key_hex": "2bff9c76d866eacc76f5b3b8f25fc388b3856407b831255d0ed77f4777ad913d",
+      "app_id": "example-app",
+      "type": "alert",
+      "kid": "c1",
+      "nonce_hex": "3f565f0292abc14be160642d",
+      "plaintext_json": "{\"body\":\"World\",\"dest\":7,\"id\":\"NSjm9jdBGmHpPHmC2NbhCg\",\"title\":\"Hello\"}",
+      "padded_length": 256,
+      "aad_hex": "6578616d706c652d61707000616c657274006331",
+      "e": "P1ZfApKrwUvhYGQtDdxhUQ7jc-GdkE3oTyyBzMr96JqElMSrAkLkP4ZC15CDwZjrc2TEZr3RD59QxbB_qnctYb4P9empVQ5u0EmBJ7LdsqWzeu_rnpyC8TStP3X235z7Qtt1dCfpFIZ4JpNxborNhyOhyjPoEaL3OCHhYx-Fz8TGKqsVD48a6cpb6Kflofkto9QkeX4pjmJzt6G68dmPitw0kP-TjgqU4AOWNEPJzWvlWdeIpNHQdhqtThYNzke0fQCN_VHfegPFwE17ENE-Dz9yjCWeS0e-VzYjk2RIADQKjoFEsRxRxwcMIzqutKNUSxpXuyxet2dE79m58kktbF0l0emvEFoCZ5yK1oQcYDz1-vqVSYV_cUw7Ru4"
     }
   ],
   "decrypt_fail": [

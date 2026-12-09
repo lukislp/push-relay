@@ -78,14 +78,18 @@ Exactly contract section 9, plus:
 2. A retry re-signs the same request: same `id`, same ciphertext, new `ts` and signature. It never
    encrypts again, so a nonce is never used twice and the provider sees the same message
    (same collapse value).
-3. The plaintext is the compact JSON object with the members `body`, `id`, `title` in this order
-   (ascending, as contract 9 asks of a writer), strings escaped minimally (`"`, `\`, control
-   characters), non-ASCII written as UTF-8, then padded with spaces. The writer always writes both
-   texts, an empty string included; contract 9 allows that, and a reader counts an empty string as
-   present. A decrypter authenticates first and parses second, and treats a member that is absent
-   as absent. It refuses the plaintext when `id` is missing or not of the syntax of an envelope
-   `id`, when neither `title` nor `body` is present, when one of them is not a string, or when the
-   JSON rules of contract 1 are broken; it ignores every other member.
+3. The plaintext is the compact JSON object with the members `body`, `dest`, `id`, `title` in this
+   order (ascending, as contract 9 asks of a writer; `dest` only when the caller gave one), strings
+   escaped minimally (`"`, `\`, control characters), non-ASCII written as UTF-8, then padded with
+   spaces. The writer always writes both texts, an empty string included; contract 9 allows that, and
+   a reader counts an empty string as present. A decrypter authenticates first and parses second, and
+   treats a member that is absent as absent. It refuses the plaintext when `id` is missing or not of
+   the syntax of an envelope `id`, when neither `title` nor `body` is present, when one of them is not
+   a string, or when the JSON rules of contract 1 are broken; it ignores every other member. `dest`
+   is a destination name (1 to 32 characters of `a-z`, `0-9`, `-`, starting with a letter): a writer
+   refuses an invalid one before it draws a nonce; a reader that finds `dest` of the wrong type or
+   format ignores `dest` only and returns the rest of the alert, never a refusal. `dest` counts toward
+   the 2560 bytes.
 4. AAD is `app_id 0x00 type 0x00 kid`, UTF-8.
 
 ## 5. Results and actions
@@ -176,8 +180,9 @@ the answer, and this list only says where it is.
 1. *The member order of the envelope.* Contract 6, "Member order": the relay does not care, the
    vectors write ascending order, and a client library SHOULD emit it. Section 2 does.
 2. *The members of the content plaintext.* Contract 9, "The plaintext layout": `title` and `body`
-   (each optional, at least one present), `id` (required, the envelope's `id`); a reader ignores every
-   other member; a writer writes `body`, `id`, `title` in ascending order. Section 4 does.
+   (each optional, at least one present), `dest` (optional destination name; a reader ignores an
+   invalid one and keeps the rest), `id` (required, the envelope's `id`); a reader ignores every
+   other member; a writer writes `body`, `dest`, `id`, `title` in ascending order. Section 4 does.
 3. *A `429` or `503` of the edge.* Contract 7.3, rule 2: with a valid typed body of the kind the
    status names it is that result and an alert the edge did not hand on may be retried; any other
    body or none is no answer. Section 5 does.

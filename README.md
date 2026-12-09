@@ -15,8 +15,8 @@ the relay delivers it with the publisher's key.
 - **Stateless.** No database of users, devices or servers. Permission to push
   is proven on every request by a ticket the relay issued earlier and by the
   signature of the sending server.
-- **End-to-end encrypted alert text.** The title and body of an alert are
-  encrypted between the user's server and the device; the relay and the push
+- **End-to-end encrypted alert text.** The title and body of an alert, and an
+  optional destination name for the tap, are encrypted between the user's server and the device; the relay and the push
   provider see the ciphertext and the delivery metadata. Live Activity updates
   are not encrypted (ADR 0001, section 7). What each party sees:
   [docs/privacy-claims.md](docs/privacy-claims.md).

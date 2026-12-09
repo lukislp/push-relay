@@ -11,8 +11,8 @@ namespace PushRelay.Client;
 /// JSON plaintext padded with trailing spaces to the next multiple of 256 bytes (at most 2560).
 /// </summary>
 /// <remarks>
-/// The plaintext JSON has the members <c>body</c>, <c>id</c> and <c>title</c> in that (alphabetical) order,
-/// the order of the contract's vectors. Strings are escaped minimally (quote, backslash, control
+/// The plaintext JSON has the members <c>body</c>, <c>dest</c> (only when the content has a destination),
+/// <c>id</c> and <c>title</c> in that (alphabetical) order, the order of the contract's vectors. Strings are escaped minimally (quote, backslash, control
 /// characters); other characters, including non-ASCII, are written as UTF-8. The library wipes its own
 /// plaintext and key buffers; .NET strings cannot be wiped.
 /// </remarks>
@@ -92,7 +92,10 @@ public static class AlertContentCipher
     /// <summary>The compact plaintext (without padding) for an alert; exposed to the tests of the library.</summary>
     internal static byte[] BuildPlaintext(AlertContent content, string envelopeId)
     {
-        string json = "{\"body\":" + Quote(content.Body) + ",\"id\":\"" + envelopeId + "\",\"title\":" + Quote(content.Title) + "}";
+        // Ascending order of the member names: body, dest (only when there is one), id, title. A destination
+        // is of the syntax of README section 9 (checked by AlertContent), so it needs no escaping.
+        string dest = content.Destination is null ? string.Empty : ",\"dest\":\"" + content.Destination + "\"";
+        string json = "{\"body\":" + Quote(content.Body) + dest + ",\"id\":\"" + envelopeId + "\",\"title\":" + Quote(content.Title) + "}";
         try
         {
             return StrictUtf8.GetBytes(json);
@@ -156,7 +159,8 @@ public static class AlertContentCipher
         using JsonDocument doc = JsonDocument.Parse(padded);
         JsonElement root = doc.RootElement;
         // The plaintext layout of README section 9: title and body are optional strings, at least one is
-        // present; id is required and has the syntax of an envelope id; every other member is ignored.
+        // present; id is required and has the syntax of an envelope id; dest is optional (see below);
+        // every other member is ignored.
         if (root.ValueKind != JsonValueKind.Object
             || !TryText(root, "title", out string? title)
             || !TryText(root, "body", out string? body)
@@ -170,7 +174,17 @@ public static class AlertContentCipher
             return null;
         }
 
-        return new DecryptedAlert(title, body, id);
+        // dest is optional and forgiving: a value of the wrong type or format is ignored, never a refusal.
+        string? destination = null;
+        if (root.TryGetProperty("dest", out JsonElement dest)
+            && dest.ValueKind == JsonValueKind.String
+            && dest.GetString() is { } name
+            && Syntax.IsDestination(name))
+        {
+            destination = name;
+        }
+
+        return new DecryptedAlert(title, body, id, destination);
     }
 
     private static bool TryText(JsonElement root, string name, out string? value)
