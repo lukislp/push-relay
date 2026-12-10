@@ -67,7 +67,7 @@ func NewAppInfo(profile *core.Profile) *AppInfo {
 		Platforms: map[string]PlatformView{},
 		Limits:    map[string]LimitView{},
 	}
-	for _, p := range []core.Platform{core.PlatformIOS} {
+	for _, p := range core.Platforms() {
 		pp, ok := profile.Platform(p)
 		if !ok {
 			continue

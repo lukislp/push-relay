@@ -1,0 +1,30 @@
+{
+  "app_id": "example-app",
+  "platforms": {
+    "ios": {
+      "team_id": "ABCDE12345",
+      "bundle_id": "org.example.app",
+      "environments": ["production", "development"],
+      "attest_environment": "production"
+    },
+    "macos": {
+      "team_id": "ABCDE12345",
+      "bundle_id": "org.example.app",
+      "environments": ["production"],
+      "attest_environment": "production"
+    }
+  },
+  "types": ["alert", "background", "liveactivity"],
+  "urgency": ["normal"],
+  "limits": {
+    "normal": { "requests": 60, "window_seconds": 60 }
+  },
+  "liveactivity": {
+    "state": [
+      { "name": "progress", "kind": "integer", "required": true, "min": 0, "max": 100 }
+    ],
+    "free_text_fields": [],
+    "push_to_start": false,
+    "alert_keys": {}
+  }
+}
