@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"errors"
 	"testing"
@@ -43,6 +44,11 @@ func TestAnIOSAttestationWithoutTheMacOSKeyPolicyStillVerifies(t *testing.T) {
 	if _, err := attest(a, a.attestation(t, s), h, prodApp()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// keyPolicyExtension is how the tests build the extension value Apple produces.
+type keyPolicyExtension struct {
+	Policy []byte `asn1:"explicit,tag:3"`
 }
 
 // macosPolicyExt is the extension Apple puts on a Mac's credential certificate:
@@ -90,11 +96,23 @@ func TestAMacOSAttestationIsRefusedUnlessTheKeyPolicyIsExactlyApples(t *testing.
 	flipped := bytes.Clone(macOSKeyPolicy)
 	flipped[len(flipped)-1] ^= 1
 	good := macosPolicyExt(t, macOSKeyPolicy).Value
-	octet := append([]byte{0x04, byte(len(macOSKeyPolicy))}, macOSKeyPolicy...)
-
-	der := func(parts ...[]byte) []byte {
-		return append([]byte{0x30, byte(len(bytes.Join(parts, nil)))}, bytes.Join(parts, nil)...)
+	// DER builders without hand-written lengths.
+	tlv := func(class, tag int, compound bool, content []byte) []byte {
+		b, err := asn1.Marshal(asn1.RawValue{Class: class, Tag: tag, IsCompound: compound, Bytes: content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
 	}
+	seq := func(content ...[]byte) []byte {
+		return tlv(asn1.ClassUniversal, asn1.TagSequence, true, bytes.Join(content, nil))
+	}
+	ctx := func(tag int, content ...[]byte) []byte {
+		return tlv(asn1.ClassContextSpecific, tag, true, bytes.Join(content, nil))
+	}
+	octets := func(b []byte) []byte { return tlv(asn1.ClassUniversal, asn1.TagOctetString, false, b) }
+	octet := octets(macOSKeyPolicy)
+
 	ext := func(v []byte) []pkix.Extension { return []pkix.Extension{{Id: oidKeyPolicy, Value: v}} }
 
 	for name, exts := range map[string][]pkix.Extension{
@@ -106,11 +124,11 @@ func TestAMacOSAttestationIsRefusedUnlessTheKeyPolicyIsExactlyApples(t *testing.
 		"empty policy":             {macosPolicyExt(t, nil)},
 		"empty value":              ext(nil),
 		"garbage value":            ext([]byte{0xff, 0x00, 0x01}),
-		"wrong context tag":        ext(der([]byte{0xa2, byte(len(octet))}, octet)),
-		"no context tag":           ext(der(octet)),
+		"wrong context tag":        ext(seq(ctx(2, octet))),
+		"no context tag":           ext(seq(octet)),
 		"trailing byte":            ext(append(bytes.Clone(good), 0x00)),
-		"two octet strings":        ext(der([]byte{0xa3, byte(2 * len(octet))}, octet, octet)),
-		"a text form of the value": ext(der([]byte{0xa3, byte(2 + len(macOSKeyPolicyBase64))}, []byte{0x04, byte(len(macOSKeyPolicyBase64))}, []byte(macOSKeyPolicyBase64))),
+		"two octet strings":        ext(seq(ctx(3, octet, octet))),
+		"a text form of the value": ext(seq(ctx(3, octets([]byte(macOSKeyPolicyBase64))))),
 		// BER, not DER: the length of the sequence in the long form.
 		"non-minimal length": ext(append([]byte{0x30, 0x81, 0x46}, good[2:]...)),
 		// An extension twice, both Apple's: the certificate is ambiguous.
