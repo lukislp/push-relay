@@ -60,6 +60,66 @@
       }
     },
     {
+      "name": "valid_macos_registration",
+      "description": "A macOS device of a profile that serves macos.",
+      "profile": "vectors/profiles/macos-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"macos\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": true,
+      "registration": {
+        "app": "example-app",
+        "env": "production",
+        "platform": "macos",
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "ticket": "",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "background"
+        ]
+      }
+    },
+    {
+      "name": "macos_not_served",
+      "description": "A macOS registration for a profile that serves ios only.",
+      "profile": "example-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"macos\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"background\"]}",
+      "valid": false,
+      "result": {
+        "reason": "bad_platform",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "macos_liveactivity_not_allowed",
+      "description": "macos has no Live Activities, although the profile allows the type for ios.",
+      "profile": "vectors/profiles/macos-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"macos\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"liveactivity\"]}",
+      "valid": false,
+      "result": {
+        "reason": "type_not_allowed",
+        "result": "rejected"
+      }
+    },
+    {
+      "name": "ios_liveactivity_in_macos_profile",
+      "description": "ios keeps Live Activities in a profile that also serves macos.",
+      "profile": "vectors/profiles/macos-profile.json",
+      "body": "{\"app\":\"example-app\",\"env\":\"production\",\"platform\":\"ios\",\"server_id\":\"Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE\",\"token\":\"7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935\",\"types\":[\"alert\",\"liveactivity\"]}",
+      "valid": true,
+      "registration": {
+        "app": "example-app",
+        "env": "production",
+        "platform": "ios",
+        "server_id": "Tqou6XMa6y77rsqe7EWjVhpO-b7hvUPYPMshO0bUWlE",
+        "ticket": "",
+        "token": "7f9416226373137d28ddc3e2794130efcfef5f2044b86797c08ce1935727c935",
+        "types": [
+          "alert",
+          "liveactivity"
+        ]
+      }
+    },
+    {
       "name": "app_mismatch",
       "description": "The body names another app.",
       "profile": "example-profile.json",

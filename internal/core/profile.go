@@ -219,7 +219,7 @@ func (p *Profile) parsePlatforms(raw json.RawMessage) error {
 	if raw == nil {
 		return profileErr("platforms missing")
 	}
-	pls, err := decodeObject(raw, string(PlatformIOS))
+	pls, err := decodeObject(raw, platformNames()...)
 	if err != nil || len(pls) == 0 {
 		return profileErr("platforms must be an object naming at least one known platform")
 	}

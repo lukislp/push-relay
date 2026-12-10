@@ -249,3 +249,62 @@ func TestAPlatformWithoutATokenRuleHasNoValidToken(t *testing.T) {
 		t.Error("a ticket of a platform without a rule must be invalid")
 	}
 }
+
+func TestMacOSTicketRoundTripKeepsThePlatform(t *testing.T) {
+	ring := testRing(t, PurposeTicket, 0x10)
+	for _, platform := range Platforms() {
+		want := testTicket(t, 1, func(tk *Ticket) {
+			tk.Platform = platform
+			if platform == PlatformMacOS {
+				tk.Types = []PushType{TypeAlert, TypeBackground}
+			}
+		})
+		s, err := SealTicket(ring, want, &seqReader{})
+		if err != nil {
+			t.Fatalf("%s: %v", platform, err)
+		}
+		got, err := OpenTicket(ring, testNow, s)
+		if err != nil {
+			t.Fatalf("%s: %v", platform, err)
+		}
+		if !reflect.DeepEqual(got, want) || got.Platform != platform {
+			t.Errorf("%s: round trip changed the ticket:\n got %+v\nwant %+v", platform, got, want)
+		}
+	}
+}
+
+func TestATicketOfAPlatformWithoutLiveActivitiesCannotHoldThatType(t *testing.T) {
+	tk := testTicket(t, 1, func(tk *Ticket) { tk.Platform = PlatformMacOS })
+	if err := tk.validate(); err == nil {
+		t.Error("a macos ticket with the liveactivity type must be invalid")
+	}
+}
+
+func TestDeviceRefOfAMacOSTokenIsStableAndDiffersFromAnotherDeviceOfAnotherPlatform(t *testing.T) {
+	ring := testRing(t, PurposeDeviceRef, 0x40)
+	sid := testRegistration(1).ServerID
+	iosToken := DeviceToken(testToken)
+	macToken := DeviceToken(strings.Repeat("cd", 32))
+	ios, err := DeviceRef(ring, testNow, PlatformIOS, sid, iosToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac, err := DeviceRef(ring, testNow, PlatformMacOS, sid, macToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	macAgain, _ := DeviceRef(ring, testNow, PlatformMacOS, sid, macToken)
+	if mac != macAgain || len(mac) != 43 {
+		t.Errorf("a macos reference is not stable: %q %q", mac, macAgain)
+	}
+	if mac == ios {
+		t.Error("the devices of two platforms must get different references")
+	}
+	// The reference is derived from the server id and the canonical token only (contract
+	// section "Device reference"), so the platform never changes it: one token string means
+	// one device, because provider tokens do not repeat across platforms.
+	same, _ := DeviceRef(ring, testNow, PlatformMacOS, sid, iosToken)
+	if same != ios {
+		t.Error("the platform is not an input of the reference")
+	}
+}

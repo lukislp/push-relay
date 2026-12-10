@@ -118,6 +118,16 @@ func assemble(cfg config, rt runtime, sm seams) (*assembly, error) {
 	verifiers, gateways := relay.Verifiers{}, relay.Gateways{}
 	var probes []relay.Probe
 	var problems []string
+	// A platform the profile names but no adapter set serves would be accepted by the
+	// profile and then fail at its first registration: refuse to start instead.
+	for _, platform := range core.Platforms() {
+		if _, named := profile.Platform(platform); !named {
+			continue
+		}
+		if _, wired := platforms[platform]; !wired {
+			problems = append(problems, fmt.Sprintf("the profile names the platform %q, which this build does not serve", platform))
+		}
+	}
 	for platform, adapters := range platforms {
 		if _, ok := profile.Platform(platform); !ok {
 			continue
