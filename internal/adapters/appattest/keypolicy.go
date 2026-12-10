@@ -31,10 +31,30 @@ var macOSKeyPolicy = func() []byte {
 	return b
 }()
 
-// keyPolicyExtension is the DER of the extension value: a SEQUENCE holding the
-// policy as an OCTET STRING inside an explicit context tag 3.
-type keyPolicyExtension struct {
-	Policy []byte `asn1:"explicit,tag:3"`
+// single parses b as exactly one DER element of the given class, tag and form, with nothing
+// after it, and returns its content. Go's decoder does not check that an explicitly tagged
+// element is all there is inside its tag, so every layer is taken apart on its own here.
+func single(b []byte, class, tag int, compound bool) ([]byte, bool) {
+	var v asn1.RawValue
+	rest, err := asn1.Unmarshal(b, &v)
+	if err != nil || len(rest) != 0 || v.Class != class || v.Tag != tag || v.IsCompound != compound {
+		return nil, false
+	}
+	return v.Bytes, true
+}
+
+// macOSKeyPolicyOf extracts the policy from the extension value: SEQUENCE { [3] EXPLICIT { OCTET STRING } },
+// each layer holding exactly one element.
+func macOSKeyPolicyOf(value []byte) ([]byte, bool) {
+	inner, ok := single(value, asn1.ClassUniversal, asn1.TagSequence, true)
+	if !ok {
+		return nil, false
+	}
+	inner, ok = single(inner, asn1.ClassContextSpecific, 3, true)
+	if !ok {
+		return nil, false
+	}
+	return single(inner, asn1.ClassUniversal, asn1.TagOctetString, false)
 }
 
 // requireMacOSKeyPolicy is the policy of macOS: the extension is present exactly
@@ -60,9 +80,8 @@ func requireMacOSKeyPolicy(leaf *x509.Certificate) error {
 	if !found {
 		return ErrKeyPolicy
 	}
-	var ext keyPolicyExtension
-	rest, err := asn1.Unmarshal(value, &ext)
-	if err != nil || len(rest) != 0 || !equal(ext.Policy, macOSKeyPolicy) {
+	policy, ok := macOSKeyPolicyOf(value)
+	if !ok || !equal(policy, macOSKeyPolicy) {
 		return ErrKeyPolicy
 	}
 	return nil
