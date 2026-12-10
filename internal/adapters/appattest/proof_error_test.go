@@ -35,6 +35,7 @@ var proofVerdicts = map[string]bool{
 	"ErrEnvironment":    true,
 	"ErrCredentialID":   true,
 	"ErrExtensions":     true,
+	"ErrKeyPolicy":      true,
 	"ErrSignature":      true,
 }
 
@@ -43,7 +44,7 @@ var sentinels = map[string]*Error{
 	"ErrCertChain": ErrCertChain, "ErrCertValidity": ErrCertValidity, "ErrNonceExtension": ErrNonceExtension,
 	"ErrNonceMismatch": ErrNonceMismatch, "ErrAuthData": ErrAuthData, "ErrPublicKey": ErrPublicKey,
 	"ErrRPID": ErrRPID, "ErrCounter": ErrCounter, "ErrEnvironment": ErrEnvironment,
-	"ErrCredentialID": ErrCredentialID, "ErrExtensions": ErrExtensions, "ErrSignature": ErrSignature,
+	"ErrCredentialID": ErrCredentialID, "ErrExtensions": ErrExtensions, "ErrKeyPolicy": ErrKeyPolicy, "ErrSignature": ErrSignature,
 }
 
 // TestEveryExportedFailureIsClassifiedAsProofVerdictOrFault is the exhaustiveness check: the
