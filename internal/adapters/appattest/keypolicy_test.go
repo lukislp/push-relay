@@ -1,8 +1,14 @@
 package appattest
 
 import (
+	"bytes"
+	"context"
 	"crypto/x509/pkix"
+	"encoding/base64"
+	"errors"
 	"testing"
+
+	"github.com/lukislp/push-relay/internal/ports"
 )
 
 // TestAnIOSAttestationWithTheMacOSKeyPolicyIsRejected: the extension exists on
@@ -36,5 +42,118 @@ func TestAnIOSAttestationWithoutTheMacOSKeyPolicyStillVerifies(t *testing.T) {
 	}
 	if _, err := attest(a, a.attestation(t, s), h, prodApp()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// macosPolicyExt is the extension Apple puts on a Mac's credential certificate:
+// SEQUENCE { [3] { OCTET STRING policy } }.
+func macosPolicyExt(t testing.TB, policy []byte) pkix.Extension {
+	t.Helper()
+	b, err := derMarshal(keyPolicyExtension{Policy: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pkix.Extension{Id: oidKeyPolicy, Value: b}
+}
+
+func attestMacOS(t *testing.T, a *authority, exts []pkix.Extension) error {
+	t.Helper()
+	h := hashOf("macos " + t.Name())
+	s := newAttestSpec(t, prodApp(), h)
+	s.extraExts = exts
+	_, err := a.macosVerifier().VerifyAttestation(context.Background(), a.attestation(t, s), h, prodApp())
+	return err
+}
+
+func TestTheMacOSConstantIsAppleOne(t *testing.T) {
+	want, err := base64.StdEncoding.DecodeString("MEAMAjExMDowCQwCb2uhAwEB/zAJDAJvYaEDAQH/MAsMBG9kZWyhAwEB/zAVDARvc2duoAYMBHJzZWMwBaYDAgEB")
+	if err != nil || !bytes.Equal(macOSKeyPolicy, want) || len(macOSKeyPolicy) != 66 {
+		t.Fatalf("the constant is %x", macOSKeyPolicy)
+	}
+	// The wire form seen on a real Mac: 30 46 a3 44 04 42 <66 bytes>.
+	ext := macosPolicyExt(t, macOSKeyPolicy)
+	if !bytes.HasPrefix(ext.Value, []byte{0x30, 0x46, 0xa3, 0x44, 0x04, 0x42}) || len(ext.Value) != 72 {
+		t.Fatalf("the extension value is %x", ext.Value)
+	}
+}
+
+func TestAMacOSAttestationWithAppleKeyPolicyVerifies(t *testing.T) {
+	a := newAuthority(t)
+	if err := attestMacOS(t, a, []pkix.Extension{macosPolicyExt(t, macOSKeyPolicy)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAMacOSAttestationIsRefusedUnlessTheKeyPolicyIsExactlyApples tries every way the
+// extension can be absent, wrong or malformed. Each attestation is otherwise valid.
+func TestAMacOSAttestationIsRefusedUnlessTheKeyPolicyIsExactlyApples(t *testing.T) {
+	flipped := bytes.Clone(macOSKeyPolicy)
+	flipped[len(flipped)-1] ^= 1
+	good := macosPolicyExt(t, macOSKeyPolicy).Value
+	octet := append([]byte{0x04, byte(len(macOSKeyPolicy))}, macOSKeyPolicy...)
+
+	der := func(parts ...[]byte) []byte {
+		return append([]byte{0x30, byte(len(bytes.Join(parts, nil)))}, bytes.Join(parts, nil)...)
+	}
+	ext := func(v []byte) []pkix.Extension { return []pkix.Extension{{Id: oidKeyPolicy, Value: v}} }
+
+	for name, exts := range map[string][]pkix.Extension{
+		"missing":                  nil,
+		"other apple extensions":   {{Id: oidAppleExtension(5), Value: []byte{0x04, 0x00}}, {Id: oidAppleExtension(7), Value: []byte{0x04, 0x00}}},
+		"one bit different":        {macosPolicyExt(t, flipped)},
+		"one byte shorter":         {macosPolicyExt(t, macOSKeyPolicy[:len(macOSKeyPolicy)-1])},
+		"one byte longer":          {macosPolicyExt(t, append(bytes.Clone(macOSKeyPolicy), 0))},
+		"empty policy":             {macosPolicyExt(t, nil)},
+		"empty value":              ext(nil),
+		"garbage value":            ext([]byte{0xff, 0x00, 0x01}),
+		"wrong context tag":        ext(der([]byte{0xa2, byte(len(octet))}, octet)),
+		"no context tag":           ext(der(octet)),
+		"trailing byte":            ext(append(bytes.Clone(good), 0x00)),
+		"two octet strings":        ext(der([]byte{0xa3, byte(2 * len(octet))}, octet, octet)),
+		"a text form of the value": ext(der([]byte{0xa3, byte(2 + len(macOSKeyPolicyBase64))}, []byte{0x04, byte(len(macOSKeyPolicyBase64))}, []byte(macOSKeyPolicyBase64))),
+		// BER, not DER: the length of the sequence in the long form.
+		"non-minimal length": ext(append([]byte{0x30, 0x81, 0x46}, good[2:]...)),
+		// An extension twice, both Apple's: the certificate is ambiguous.
+		"duplicate": {macosPolicyExt(t, macOSKeyPolicy), macosPolicyExt(t, macOSKeyPolicy)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newAuthority(t)
+			err := attestMacOS(t, a, exts)
+			if err == nil {
+				t.Fatal("the attestation verified")
+			}
+			if !errors.Is(err, ports.ErrProofInvalid) {
+				t.Fatalf("error %v is not a proof verdict", err)
+			}
+			// All but the duplicate reach the policy; Go may refuse a duplicate while
+			// parsing the certificate, which is a verdict as well.
+			if name != "duplicate" {
+				wantErr(t, err, ErrKeyPolicy)
+			}
+		})
+	}
+}
+
+func TestTheIOSVerifierRefusesAttestationsThatTheMacOSVerifierAccepts(t *testing.T) {
+	a := newAuthority(t)
+	h := hashOf("both")
+	s := newAttestSpec(t, prodApp(), h)
+	s.extraExts = []pkix.Extension{macosPolicyExt(t, macOSKeyPolicy)}
+	raw := a.attestation(t, s)
+	if _, err := a.macosVerifier().VerifyAttestation(context.Background(), raw, h, prodApp()); err != nil {
+		t.Fatal(err)
+	}
+	_, err := a.verifier().VerifyAttestation(context.Background(), raw, h, prodApp())
+	wantErr(t, err, ErrKeyPolicy)
+}
+
+func TestTheVerifiersReportReady(t *testing.T) {
+	for name, v := range map[string]*Verifier{"ios": New(nil), "macos": NewMacOS(nil)} {
+		if err := v.Ready(context.Background()); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := (&Verifier{clock: testClock{testNow}, roots: appleRoots()}).Ready(context.Background()); err == nil {
+		t.Error("a verifier without a key policy is ready")
 	}
 }

@@ -408,3 +408,11 @@ func hashOf(label string) [32]byte { return sha256.Sum256([]byte("client data: "
 func oidAppleExtension(n int) asn1.ObjectIdentifier {
 	return asn1.ObjectIdentifier{1, 2, 840, 113635, 100, 8, n}
 }
+
+// macosVerifier returns a Verifier for platform macos that trusts this
+// authority's root, with the clock at testNow.
+func (a *authority) macosVerifier() *Verifier {
+	v := a.verifier()
+	v.policy = requireMacOSKeyPolicy
+	return v
+}
