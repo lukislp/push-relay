@@ -32,6 +32,10 @@ Deployed for StudyAtrium: AWS Lambda in eu-central-1 and eu-west-1 behind a
 Cloudflare Worker. The contract `relay.v1` is not frozen. The architecture
 decisions are recorded under `docs/adr/`.
 
+Platforms: `ios` and `macos` (Mac Catalyst, [ADR 0003](docs/adr/0003-mac-catalyst-as-platform-macos.md)).
+The code serves both. The deployed profile names `macos` only after this code is deployed, so the
+deployed relay serves `ios` until then.
+
 The binary serves every endpoint (`challenge`, `register`, `push`, `apps`,
 `healthz`) with real adapters: the App Attest verifier for registrations, the
 push gateway for Apple's push service, and the environment, directory or cloud

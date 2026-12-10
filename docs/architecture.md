@@ -38,7 +38,10 @@ Dependencies point inwards only:
   routes get the verifier, the push route gets the gateway, and neither builds nor asks for what
   the other needs (`cmd/relay/wire.go`). The adapters that carry a provider's name (`apns`,
   `appattest`, `ssmkeys`) are named nowhere else; per-app values reach them through the profile
-  (`platforms.ios.delivery_settings`), which the core carries without reading.
+  (`platforms.<name>.delivery_settings`), which the core carries without reading. The map of platforms
+  in `wire.go` pairs each with its verifier and gateway: `ios` (`appattest.New`) and `macos`, Mac Catalyst
+  (`appattest.NewMacOS`, [ADR 0003](adr/0003-mac-catalyst-as-platform-macos.md)), each with an APNs gateway
+  configured for its platform.
 
 An app-specific need becomes a profile field any app could use, or a new adapter behind an
 existing port. It never becomes a branch in the core or in the application layer.
