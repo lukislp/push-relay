@@ -38,7 +38,7 @@ These were decided by the owner and are not reopened here.
 | Live Activity tokens | Authorised by the device ticket plus the token in the envelope, not by a ticket per token. |
 | Push-to-start | A per-profile switch. Off for StudyAtrium. |
 | Content | Alert content is end-to-end encrypted between server and device. |
-| Device proof | App Attest on iOS. |
+| Device proof | App Attest on iOS, and on Mac Catalyst as platform `macos` (ADR 0003). |
 | Edge | Cloudflare Worker on the Free plan until the cut-over; reviewed again then. |
 | OpenTofu state | S3 in the AWS account. |
 | Cost | AWS Paid plan inside the Always Free limits, with a 1 USD budget alert. |
@@ -185,8 +185,10 @@ has left can trigger notifications for up to 30 days. It cannot produce
 readable content, because the app replaces the content key when it switches
 server. The privacy text says so.
 
-Devices without App Attest (simulator, and Mac Catalyst until verified) do not
-register and use local reminders.
+Devices without App Attest (the simulator, and a Mac whose attestation the relay does not
+accept) do not register and use local reminders. A Mac Catalyst build that does attest registers as
+platform `macos` ([ADR 0003](0003-mac-catalyst-as-platform-macos.md)); its attestation must carry
+Apple's macOS key policy, and an `ios` registration must not.
 
 ## 6. Envelope
 
@@ -347,9 +349,11 @@ Answered:
   `DCAppAttestService.isSupported` is `false` on a Mac, "This includes Mac
   Catalyst apps, and iOS or iPadOS apps running on Apple silicon"
   (<https://developer.apple.com/documentation/devicecheck/dcappattestservice/issupported>,
-  read 2026-11-29 for `docs/adapters/appattest.md`). A Catalyst build cannot
-  attest, so the Mac app gets local reminders only and registers no device.
-  The behaviour of a real Catalyst build is still to be seen on a Mac.
+  read 2026-11-29 for `docs/adapters/appattest.md`). A real Catalyst build on
+  macOS 27.2.1 contradicts it: `isSupported` was `true` and the app
+  attested (2026-12-10). The Mac registers as platform `macos` when the
+  attestation carries Apple's macOS key policy; see
+  [ADR 0003](0003-mac-catalyst-as-platform-macos.md).
 
 Still open:
 
