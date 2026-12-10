@@ -181,23 +181,6 @@ func TestAFunctionOfOneGroupNeverMeetsTheDeliveryConfigurationOfTheOther(t *test
 	}
 }
 
-// TestAProfileNamingAPlatformWithoutAdaptersRefusesToStart pins the state between the core
-// knowing macos and the wiring serving it: no function starts with such a profile, so
-// nothing registers a device that no verifier or gateway can serve.
-func TestAProfileNamingAPlatformWithoutAdaptersRefusesToStart(t *testing.T) {
-	if _, wired := platforms[core.PlatformMacOS]; wired {
-		t.Skip("macos is wired: the profile is served")
-	}
-	for group := range map[string]bool{"register": true, "push": true, "all": true} {
-		env := envFor(group)
-		env["RELAY_PROFILE_PATH"] = filepath.Join("..", "..", "contract", "relay.v1", "vectors", "profiles", "macos-profile.json")
-		_, err := assemble(configFor(t, env), runtimeWith(keyEnv()), seams{})
-		if err == nil || !strings.Contains(err.Error(), `"macos"`) {
-			t.Errorf("%s: err = %v, want a refusal naming macos", group, err)
-		}
-	}
-}
-
 // TestEachRouteGroupAsksOnlyForTheKeyTypesItMayRead drives every route of a function over
 // a recording key source and compares what was asked for with the key type lists the
 // infrastructure module grants the two functions.

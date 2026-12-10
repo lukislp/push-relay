@@ -150,6 +150,7 @@ func (f *fakeVerifier) VerifyAssertion(_ context.Context, assertion []byte, hash
 // instance is a running relay (function "all") over real HTTP with the file key source.
 type instance struct {
 	t        *testing.T
+	platform core.Platform
 	url      string
 	host     string
 	provider *fakeProvider
@@ -192,9 +193,15 @@ func writeKeys(t *testing.T) (root string, providerPub *ecdsa.PublicKey) {
 }
 
 func newInstance(t *testing.T) *instance {
+	return newInstanceFor(t, core.PlatformIOS, exampleProfilePath)
+}
+
+// newInstanceFor starts the relay on a profile and registers devices of platform.
+func newInstanceFor(t *testing.T, platform core.Platform, profilePath string) *instance {
 	t.Helper()
 	root, provPub := writeKeys(t)
 	env := goodEnv()
+	env["RELAY_PROFILE_PATH"] = profilePath
 	env["RELAY_KEY_SOURCE"], env["RELAY_KEY_FILE_ROOT"] = "file", root
 	provider := newFakeProvider(t, nil)
 	verifier := &fakeVerifier{key: append([]byte{4}, bytes.Repeat([]byte{7}, 64)...)}
@@ -208,7 +215,7 @@ func newInstance(t *testing.T) *instance {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &instance{t: t, url: srv.URL, host: "push.example.test", provider: provider, verifier: verifier, asm: asm, server: priv, provPub: provPub, keyRoot: root}
+	return &instance{t: t, url: srv.URL, platform: platform, host: "push.example.test", provider: provider, verifier: verifier, asm: asm, server: priv, provPub: provPub, keyRoot: root}
 }
 
 func (in *instance) post(path, body, signature string) (int, string) {
@@ -250,9 +257,13 @@ func (in *instance) register(token, previous string) (issued, [32]byte, string) 
 	if err := json.Unmarshal([]byte(body), &ch); err != nil {
 		in.t.Fatalf("challenge: %s", body)
 	}
+	types := []string{"alert", "background", "liveactivity"}
+	if in.platform != core.PlatformIOS {
+		types = []string{"alert", "background"} // no Live Activities outside iOS
+	}
 	reg := map[string]any{
-		"app": "example-app", "platform": "ios", "env": "production", "token": token,
-		"types": []string{"alert", "background", "liveactivity"}, "server_id": in.serverID(),
+		"app": "example-app", "platform": string(in.platform), "env": "production", "token": token,
+		"types": types, "server_id": in.serverID(),
 	}
 	proof := "attestation"
 	if previous != "" {
@@ -388,7 +399,7 @@ func TestTheWholeFlowOverRealHandlersReachesTheProviderWithExactlyTheExpectedReq
 	if payload.APS.Alert.LocKey != "push.fallback.body" || payload.APS.Alert.TitleLocKey != "push.fallback.title" {
 		t.Errorf("the fallback keys are not the profile's delivery settings: %s", r.Body)
 	}
-	assertProviderToken(t, r.Header.Get("Authorization"), in.provPub)
+	assertProviderToken(t, r.Header.Get("Authorization"), in.provPub, "ABCDE12345")
 
 	// A renewal: the verifier is asked about the key inside the old ticket, the new ticket works.
 	renewed, hash2, _ := in.register("11"+testDeviceToken[2:], first.Ticket)
@@ -409,7 +420,7 @@ func TestTheWholeFlowOverRealHandlersReachesTheProviderWithExactlyTheExpectedReq
 
 // assertProviderToken checks the Authorization header: ES256 over header.claims with the
 // provider key the key source holds, and the team and key id of the profile and key file.
-func assertProviderToken(t *testing.T, authorization string, pub *ecdsa.PublicKey) {
+func assertProviderToken(t *testing.T, authorization string, pub *ecdsa.PublicKey, team string) {
 	t.Helper()
 	token, ok := strings.CutPrefix(authorization, "bearer ")
 	parts := strings.Split(token, ".")
@@ -424,7 +435,7 @@ func assertProviderToken(t *testing.T, authorization string, pub *ecdsa.PublicKe
 			t.Fatalf("token part %d does not decode", i)
 		}
 	}
-	if header.Alg != "ES256" || header.KID != testProviderKID || claims.ISS != "ABCDE12345" {
+	if header.Alg != "ES256" || header.KID != testProviderKID || claims.ISS != team {
 		t.Errorf("token header %+v claims %+v", header, claims)
 	}
 	sig, err := b64.DecodeString(parts[2])

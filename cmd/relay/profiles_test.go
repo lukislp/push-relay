@@ -31,7 +31,7 @@ func TestEveryCommittedProfileIsOneTheRelayStartsWith(t *testing.T) {
 				t.Errorf("the file is named %s but its app id asks for %s", name, got)
 			}
 			if _, ok := p.Platform(core.PlatformIOS); ok {
-				if _, err := apns.ConfigFromProfile(p); err != nil {
+				if _, err := apns.ConfigFromProfile(p, core.PlatformIOS); err != nil {
 					t.Errorf("the push gateway refuses the profile: %v", err)
 				}
 			}
