@@ -35,7 +35,7 @@ type prepared struct {
 // the request. Any failure is a typed rejection; none echoes a value of p.
 func (c *Config) prepare(p core.Push, now time.Time) (prepared, *core.Failure) {
 	var r prepared
-	if p.Platform != core.PlatformIOS {
+	if p.Platform != c.Platform {
 		return r, refuse(core.ReasonBadPlatform)
 	}
 	if !c.servesEnvironment(p.Environment) {
