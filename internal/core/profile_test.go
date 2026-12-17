@@ -180,3 +180,28 @@ func TestParseProfileErrorsNameMembersButNoSecrets(t *testing.T) {
 		t.Errorf("the error should name the member: %v", err)
 	}
 }
+
+func TestProfileNamesMacOSAsAPlatform(t *testing.T) {
+	p := macosProfile(t)
+	for _, pl := range Platforms() {
+		if _, ok := p.Platform(pl); !ok {
+			t.Errorf("the macos vector profile lacks %s", pl)
+		}
+	}
+	// A profile may serve macos alone.
+	macOnly := mutateProfile(t, func(m map[string]any) {
+		ios := m["platforms"].(map[string]any)["ios"]
+		m["platforms"] = map[string]any{"macos": ios}
+	})
+	if _, err := ParseProfile(macOnly); err != nil {
+		t.Errorf("macos alone: %v", err)
+	}
+	// An unknown platform name is still refused.
+	other := mutateProfile(t, func(m map[string]any) {
+		pl := m["platforms"].(map[string]any)
+		pl["android"] = pl["ios"]
+	})
+	if _, err := ParseProfile(other); err == nil {
+		t.Error("an unknown platform must be refused")
+	}
+}
