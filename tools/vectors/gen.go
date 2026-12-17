@@ -24,6 +24,7 @@ const (
 	testHost       = "push.example.test"
 	exampleProfile = "example-profile.json"
 	restricted     = "vectors/profiles/restricted-profile.json"
+	macosProfile   = "vectors/profiles/macos-profile.json"
 	appID          = "example-app"
 	day            = int64(86400)
 )
@@ -504,6 +505,13 @@ func genRegistration() any {
 		{"valid_first_registration", "Minimal registration.", exampleProfile, with(func(map[string]any) {}), true, okReg(nil), nil},
 		{"valid_renewal", "Carries the previous ticket.", exampleProfile, with(func(m map[string]any) { m["ticket"] = oldTicket }), true, okReg(func(m map[string]any) { m["ticket"] = oldTicket }), nil},
 		{"token_canonicalised", "Upper-case hex is accepted and returned in lower case.", exampleProfile, with(func(m map[string]any) { m["token"] = strings.ToUpper(deviceToken) }), true, okReg(nil), nil},
+		{"valid_macos_registration", "A macOS device of a profile that serves macos.", macosProfile, with(func(m map[string]any) { m["platform"] = "macos" }), true, okReg(func(m map[string]any) { m["platform"] = "macos" }), nil},
+		{"macos_not_served", "A macOS registration for a profile that serves ios only.", exampleProfile, with(func(m map[string]any) { m["platform"] = "macos" }), false, nil, rejected("bad_platform")},
+		{"macos_liveactivity_not_allowed", "macos has no Live Activities, although the profile allows the type for ios.", macosProfile, with(func(m map[string]any) {
+			m["platform"] = "macos"
+			m["types"] = []string{"alert", "liveactivity"}
+		}), false, nil, rejected("type_not_allowed")},
+		{"ios_liveactivity_in_macos_profile", "ios keeps Live Activities in a profile that also serves macos.", macosProfile, with(func(m map[string]any) { m["types"] = []string{"alert", "liveactivity"} }), true, okReg(func(m map[string]any) { m["types"] = []string{"alert", "liveactivity"} }), nil},
 		{"app_mismatch", "The body names another app.", exampleProfile, with(func(m map[string]any) { m["app"] = "other-app" }), false, nil, rejected("app_mismatch")},
 		{"platform_unknown", "A platform the contract does not know.", exampleProfile, with(func(m map[string]any) { m["platform"] = "android" }), false, nil, rejected("bad_platform")},
 		{"environment_unknown", "An environment that does not exist.", exampleProfile, with(func(m map[string]any) { m["env"] = "staging" }), false, nil, rejected("bad_environment")},

@@ -7,9 +7,10 @@ identity type and proof-invalid error (`internal/ports`). It performs no network
 state, and writes nothing to logs or disk.
 
 Status: written against Apple's documentation and its published sample attestation. The automated tests use
-generated proofs, not proofs from a device. The deployed stack (README, "Status") has registered a real device
+generated proofs, with one exception: a real attestation from a Mac Catalyst build (platform `macos`, see
+[Platform availability](#platform-availability)) is committed as a golden test. The deployed stack (README, "Status") has registered a real device
 end to end, so a real attestation and a real assertion passed this verifier; that was a manual check, and no
-test in this repository holds a proof from a device. Which of the points under [Not verified](#not-verified)
+test in this repository holds an iOS proof from a device. Which of the points under [Not verified](#not-verified)
 that check settled has not been written down, so treat each of them as open until it is.
 
 ## How the relay uses it
@@ -22,7 +23,8 @@ that check settled has not been written down, so treat each of them as open unti
    `VerifyAssertion(ctx, assertion, hash, publicKey, app)` with the key from the old ticket.
 
 ```go
-v := appattest.New(clock) // trusts only the embedded Apple root; a nil clock means time.Now
+v := appattest.New(clock) // iOS: trusts only the embedded Apple root; a nil clock means time.Now
+// appattest.NewMacOS(clock) is the verifier of platform macos (Mac Catalyst): same root, same steps, other key policy.
 key, err := v.VerifyAttestation(ctx, attestation, hash, appattest.AppIdentity{TeamID: ..., BundleID: ..., Environment: core.EnvProduction})
 err = v.VerifyAssertion(ctx, assertion, hash, key, app)
 ```
@@ -32,7 +34,7 @@ alias). Environment values are `core.EnvProduction` and `core.EnvDevelopment`, t
 `attest_environment`.
 
 Every failure is one of the exported `*appattest.Error` values (`ErrRPID`, `ErrCounter`, `ErrNonceMismatch`,
-`ErrEnvironment`, ...): one per step, matched with `errors.Is`. Their text is constant and never contains
+`ErrEnvironment`, `ErrKeyPolicy`, ...): one per step, matched with `errors.Is`. Their text is constant and never contains
 input bytes, certificates or keys. A cancelled context returns the context's error, an unusable identity
 `ErrIdentity` (a configuration error, not a verdict on the device).
 
@@ -87,8 +89,8 @@ Apple lists them (quoted for reference):
 
 Before step 1 the page requires that the attestation object "has the RFC 7049 data format with the expected
 syntax": `fmt` is `apple-appattest`, `attStmt` holds `x5c` (credential certificate, then the intermediate)
-and `receipt`, and `authData` is present. A macOS-only note after step 4 (the `aclBlob` extension) does not
-apply: the relay serves iOS (see [Platform availability](#platform-availability)).
+and `receipt`, and `authData` is present. Apple's macOS-only note after step 4 (the `aclBlob` extension) is the
+key policy of platform `macos`; iOS must not carry it (see [Platform availability](#platform-availability)).
 
 | # | Apple's step | Code (`internal/adapters/appattest`) | Tests |
 | --- | --- | --- | --- |
@@ -104,6 +106,7 @@ apply: the relay serves iOS (see [Platform availability](#platform-availability)
 | 10, 11 | `apple_validation_category_01`, `apple_bundle_version_01` | `checkExtensions` (`cbor.go`) | `TestAttestationExtensions` |
 | - | Authenticator data layout, every offset length-checked | `parseAttestedData` (`authdata.go`) | `TestAttestationTruncatedAuthDataIsRejectedAtEveryLength` (every length from 0 to the end), `TestAttestationTrailingBytesAfterTheExtensionsAreRejected` |
 | - | Not an Apple step: the COSE key in `authData` is the credential certificate's key | `coseMatches` | `TestAttestationCredentialKeyInTheAuthenticatorData`, `TestStrictDecodingOfTheCredentialKey` |
+| - | The platform's key policy (extension 1.2.840.113635.100.8.6, macOS only), run last: absent on `ios`, exactly Apple's constant on `macos` | `keyPolicy` (`keypolicy.go`), set by `New` and `NewMacOS` | `TestAnIOSAttestationWithTheMacOSKeyPolicyIsRejected`, `TestARealMacAttestationPresentedAsIOSIsRejected`, `TestAMacOSAttestationIsRefusedUnlessTheKeyPolicyIsExactlyApples`, `TestARealMacAttestationVerifiesAsMacOS` |
 
 ### How the key identifier steps work without a client-supplied key identifier
 
@@ -251,7 +254,7 @@ valid for a test root is `ErrCertChain` for `New`.
 ## No network, no state, no logging
 
 `TestProductionImportsAreAllowListed` fails if a non-test file imports anything beyond the crypto, encoding,
-CBOR, embed, time and a few plain standard packages (`context`, `errors`, `math`, `sync`), the core and the
+CBOR, embed, time and a few plain standard packages (`context`, `errors`, `math`, `sync`, `encoding/base64`), the core and the
 ports: no `net`, `os`, `log`, `fmt`. `TestNothingIsWrittenWhileVerifying`
 runs every kind of verification with standard output, standard error, the `log` package and the default
 `slog` handler redirected and requires all of them to stay empty. `TestErrorsAreTheSentinelsAndNeverContainInput`
@@ -264,13 +267,14 @@ From Apple's documentation (pages read 2026-11-29; all quoted or paraphrased fro
 
 - **Devices:** "Not all device types support the App Attest service"; check `DCAppAttestService.isSupported`
   first (<https://developer.apple.com/documentation/devicecheck/dcappattestservice/issupported>).
-- **Mac Catalyst:** Apple states that `isSupported` is `false` on a Mac, "This includes Mac Catalyst apps, and
-  iOS or iPadOS apps running on Apple silicon." Native macOS apps are listed for macOS 11 and later, and the
-  validation page has macOS-specific notes (an `aclBlob` check, a code-signing requirement in the RP ID), but
-  that is not a path this adapter implements. ADR 0001 section 12 lists "App Attest on Mac Catalyst" as unverified: Apple's
-  documentation answers it: a Catalyst build cannot attest, so it falls back to local reminders as the ADR
-  already says. What remains unknown is the behaviour on a real Mac with the actual Catalyst build, and whether
-  `isSupported` can be `true` on some configuration the page does not describe.
+- **Mac Catalyst:** Apple's `isSupported` page says that the call is `false` on a Mac, "This includes Mac
+  Catalyst apps, and iOS or iPadOS apps running on Apple silicon". A real Mac Catalyst build on macOS 27.2.1
+  contradicts that page: `DCAppAttestService.isSupported` was `true`, and `attestKey` returned a genuine
+  attestation (captured 2026-12-10, production environment, no App Attest entitlement and no provisioning
+  profile in the build). The relay serves it as platform `macos` (ADR 0003); the next section lists what is
+  verified. On a macOS version or a Mac that does not attest, the app does not register and the Mac keeps local
+  reminders; the relay never sees it. Whether older macOS versions ever report `isSupported` for a Catalyst app
+  is unverified.
 - **App extensions:** the `isSupported` page says that "most extensions don't support App Attest", that
   `generateKey` fails in an extension regardless of `isSupported`, and that the only supported ones are watchOS
   extensions on watchOS 9 or later. The "Establishing your app's integrity" page says "Action, extensible SSO,
@@ -293,6 +297,44 @@ From Apple's documentation (pages read 2026-11-29; all quoted or paraphrased fro
 - **Rate limits (Apple's side):** "fewer than 100 request per second across all installations" for
   `attestKey`, and a ramp of no more than 10 million users a day per app.
 
+## Platform `macos` (Mac Catalyst)
+
+Platform `macos` is a Mac Catalyst build of the app. It has the App ID of the iOS app, the same APNs topic and
+the production provider environment, and its own verifier, `NewMacOS`. The attestation object has the format
+of iOS (`fmt` is `apple-appattest`, `attStmt` has two certificates and a receipt, `authData` has the same
+layout). The differences are all in the credential certificate and the relying party.
+
+| # | What | Apple's text or the measured fact | Code | Tests |
+| --- | --- | --- | --- | --- |
+| 1 | Key policy extension | Apple's macOS note after step 4: the credential certificate carries OID `1.2.840.113635.100.8.6` (the key's access control list, `aclBlob`). "Decode the sequence and extract the single octet string that it contains", and compare it with the constant for a Mac with system integrity protection and Full Security (base64 `MEAMAjExMDowCQwCb2uhAwEB/zAJDAJvYaEDAQH/MAsMBG9kZWyhAwEB/zAVDARvc2duoAYMBHJzZWMwBaYDAgEB`, 66 bytes). Apple: it should never change across macOS versions. A Mac with SIP off or a lower security level produces another value. | `requireMacOSKeyPolicy` (`keypolicy.go`) | `TestAMacOSAttestationIsRefusedUnlessTheKeyPolicyIsExactlyApples`, `TestTheMacOSConstantIsAppleOne`, `TestARealMacAttestationVerifiesAsMacOS` |
+| 2 | Exact form of the extension | Measured on the real attestation: the extension is not critical, and its value is `SEQUENCE { [3] EXPLICIT { OCTET STRING } }` with the 66-byte constant as the octet string (`30 46 a3 44 04 42 ...`). The comparison is on the raw octets, not on a text form. Strict DER: present exactly once, nothing after the sequence, any other tag, length form or second element is refused. | `requireMacOSKeyPolicy`, `keyPolicyExtension` | the same table, with a mutation per defect |
+| 3 | Everything else on the leaf | The leaf also carries `1.2.840.113635.100.8.5`, `.7` (and `.6`), all non-critical. They are not interpreted. A critical `.6` would fail in the chain check, which does not understand it (fail closed). | `verifyChain` | `TestAnIOSAttestationWithoutTheMacOSKeyPolicyStillVerifies` |
+| 4 | Relying party | On macOS the RP ID hash is SHA-256 of `<team id>.<code-signing identifier>`. For the StudyAtrium Catalyst build that is `GAP8W46W8A.app.studylife.mobile`, the iOS app's App ID, so the profile entry of `macos` carries the same `bundle_id`. The team id is public (the App Store lists it). | step 6, `verifyAttestation` | `TestARealMacAttestationVerifiesAsMacOS`, `TestTheRealMacAttestationIsRefusedWhenAnyOtherInputChanges` |
+| 5 | Environment | The AAGUID is `appattest` followed by seven zero bytes (production) although the build had no App Attest entitlement. | step 8 | the same two tests |
+| 6 | iOS must not accept it | Before this change the iOS verifier ignored unknown extensions, so a Mac with SIP off could have registered as `ios`. Any attestation with `.6` is now `ErrKeyPolicy` on `ios`. | `rejectKeyPolicy` | `TestARealMacAttestationPresentedAsIOSIsRejected`, `TestTheIOSVerifierRefusesAttestationsThatTheMacOSVerifierAccepts` |
+
+Every failure of this check is `ErrKeyPolicy`, a proof verdict like the others (`bad_attestation`).
+
+The golden fixture is `internal/adapters/appattest/testdata/macos-attestation.json`: the key id, the client data
+hash and the attestation object as base64, as returned by `DCAppAttestService` on that Mac. It chains to the real
+Apple root, so the tests run the production verifier with a fixed clock (2026-12-10 20:20 UTC) inside the
+three-day validity of its credential certificate. It holds no secret: an attestation names a public key and is
+bound to one challenge.
+
+### What the app and the relay do on a Mac
+
+- **First registration without a ticket is always accepted.** The relay keeps no record of keys. A Mac that lost
+  its key attests a new one with no ticket and registers again; `device_ref` is derived from the `server_id`
+  and the push token, so it is the same one as before, and the server's row stays valid.
+- **Key loss after a reboot (macOS 27.2.1).** Observed on that version: after a reboot `generateAssertion` with
+  the old key fails with `com.apple.devicecheck.error` code 0, while a fresh key attests normally. The relay
+  does nothing about it: the app attests a new key and registers without a ticket, as above. A fix is reported
+  for macOS 27.3; that is not verified here. Apple limits attested keys per app, and the relay has no
+  fraud metric, so one new key per reboot is accepted.
+- **Live Activities** do not exist on a Mac: a `macos` token rule has no activity token, and a registration for
+  the type `liveactivity` is `type_not_allowed`.
+- **Rate limits** are the same as for iOS.
+
 ## Not verified
 
 - **No test holds an attestation or an assertion from a real device.** A real device has registered against the
@@ -305,7 +347,9 @@ From Apple's documentation (pages read 2026-11-29; all quoted or paraphrased fro
   TestFlight, App Store) is unknown; the adapter does not enforce them.
 - Whether real attestations always carry a 32-byte credential id, a 77-byte key and flags `0x40` (the sample
   does; Apple's flags are not documented, and the adapter ignores the flags byte).
-- Behaviour on Mac Catalyst and in App Review (above).
+- Behaviour in App Review (above), and on any macOS version other than 27.2.1: the one Mac attestation in the tests
+  comes from that version. Another version or a Mac with a different security configuration is refused unless it
+  carries the exact constant, which is the intended failure mode.
 
 The Apple sample (team `1234567890`, bundle `com.example.myapp`, challenge `example_server_challenge`) is
 **not committed**: Apple's documentation carries no licence that allows redistributing it, so it is not
@@ -331,7 +375,7 @@ checks it.
 5. A renewal with an expired-but-renewable ticket's key (the assertion needs no certificate).
 6. The certificate validity of a real credential certificate and the real clock difference between a device
    and the relay.
-7. A Mac Catalyst build and an App Review binary (ADR section 12).
+7. An App Review binary (ADR section 12). The Mac Catalyst build is covered by the golden fixture.
 
 ## How the wiring uses it
 

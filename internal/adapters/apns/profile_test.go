@@ -46,7 +46,7 @@ func TestConfigFromProfileReadsIdentityAndDeliverySettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := ConfigFromProfile(p)
+	cfg, err := ConfigFromProfile(p, core.PlatformIOS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestConfigFromProfileRefusesWhatTheGatewayCannotWorkWith(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the test profile is invalid for the core: %v", err)
 			}
-			_, err = ConfigFromProfile(p)
+			_, err = ConfigFromProfile(p, core.PlatformIOS)
 			if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want ErrConfig mentioning %q", err, tt.want)
 			}
@@ -126,7 +126,7 @@ func TestConfigFromProfileListsEveryProblemAndQuotesNoValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = ConfigFromProfile(p)
+	_, err = ConfigFromProfile(p, core.PlatformIOS)
 	if err == nil {
 		t.Fatal("an invalid configuration was accepted")
 	}
@@ -152,7 +152,7 @@ func TestAProfileWithoutLiveActivitiesNeedsNoActivitySettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ConfigFromProfile(p); err != nil {
+	if _, err := ConfigFromProfile(p, core.PlatformIOS); err != nil {
 		t.Fatalf("an alert-only profile with a fallback is complete: %v", err)
 	}
 	// An activity setting in such a profile is a mistake worth refusing.
@@ -163,7 +163,7 @@ func TestAProfileWithoutLiveActivitiesNeedsNoActivitySettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ConfigFromProfile(p); err == nil || !strings.Contains(err.Error(), "does not allow live activities") {
+	if _, err := ConfigFromProfile(p, core.PlatformIOS); err == nil || !strings.Contains(err.Error(), "does not allow live activities") {
 		t.Errorf("activity settings without live activities: %v", err)
 	}
 }
