@@ -120,7 +120,7 @@ func ParseRegistration(profile *Profile, body []byte) (Registration, error) {
 	}
 	for _, n := range typeNames {
 		pt, known := ParsePushType(n)
-		if !known || !profile.AllowsType(pt) {
+		if !known || !profile.AllowsType(pt) || !platformSupportsType(platform, pt) {
 			return Registration{}, reject(ReasonTypeNotAllowed)
 		}
 		r.Types = append(r.Types, pt)
