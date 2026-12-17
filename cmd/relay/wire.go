@@ -73,7 +73,7 @@ type readier interface {
 	Ready(ctx context.Context) error
 }
 
-// platformAdapters builds the adapters of one platform. A second platform is one more entry.
+// platformAdapters builds the adapters of one platform. A platform is one more entry.
 type platformAdapters struct {
 	verifier func(rt runtime) ports.AttestationVerifier
 	gateway  func(p *core.Profile, keys ports.KeySource, rt runtime, sm seams) (gateway, error)
@@ -82,7 +82,13 @@ type platformAdapters struct {
 var platforms = map[core.Platform]platformAdapters{
 	core.PlatformIOS: {
 		verifier: func(rt runtime) ports.AttestationVerifier { return appattest.New(rt.clock) },
-		gateway:  newAPNSGateway,
+		gateway:  newAPNSGateway(core.PlatformIOS),
+	},
+	// Mac Catalyst: the attestation must carry Apple's macOS key policy; the push goes through
+	// the same provider and topic as the iOS app.
+	core.PlatformMacOS: {
+		verifier: func(rt runtime) ports.AttestationVerifier { return appattest.NewMacOS(rt.clock) },
+		gateway:  newAPNSGateway(core.PlatformMacOS),
 	},
 }
 
@@ -210,14 +216,16 @@ func newKeySource(cfg config, rt runtime, sm seams) (ports.KeySource, error) {
 	return nil, errors.New("unknown key source")
 }
 
-// newAPNSGateway builds the one long-lived gateway of the iOS platform from the profile:
-// identity and environments from the platform entry, everything else from its delivery
-// settings (apns.ConfigFromProfile).
-func newAPNSGateway(p *core.Profile, keys ports.KeySource, rt runtime, sm seams) (gateway, error) {
-	cfg, err := apns.ConfigFromProfile(p)
-	if err != nil {
-		return nil, err
+// newAPNSGateway returns the builder of the one long-lived gateway of an Apple platform:
+// identity and environments from the platform entry of the profile, everything else from its
+// delivery settings (apns.ConfigFromProfile).
+func newAPNSGateway(platform core.Platform) func(*core.Profile, ports.KeySource, runtime, seams) (gateway, error) {
+	return func(p *core.Profile, keys ports.KeySource, rt runtime, sm seams) (gateway, error) {
+		cfg, err := apns.ConfigFromProfile(p, platform)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Timeouts.Overall = gatewayOverallTimeout
+		return apns.New(cfg, keys, rt.clock, sm.apns)
 	}
-	cfg.Timeouts.Overall = gatewayOverallTimeout
-	return apns.New(cfg, keys, rt.clock, sm.apns)
 }

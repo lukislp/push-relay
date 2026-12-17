@@ -225,6 +225,7 @@ func (p *provider) handle(w http.ResponseWriter, r *http.Request) {
 
 func baseConfig() Config {
 	return Config{
+		Platform:     core.PlatformIOS,
 		TeamID:       testTeam,
 		BundleID:     testBundle,
 		Environments: []core.Environment{core.EnvProduction, core.EnvDevelopment},
