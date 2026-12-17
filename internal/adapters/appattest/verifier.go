@@ -47,16 +47,19 @@ type AppIdentity = ports.AppIdentity
 type Verifier struct {
 	clock Clock
 	roots *x509.CertPool
+	// policy is the platform's check of the credential certificate's key policy.
+	policy keyPolicy
 }
 
-// New returns a Verifier that trusts only the embedded Apple App Attestation
-// Root CA. A nil clock means the system clock. There is deliberately no way to
+// New returns the Verifier for iOS: it trusts only the embedded Apple App
+// Attestation Root CA and rejects an attestation that carries the macOS key
+// policy extension. A nil clock means the system clock. There is deliberately no way to
 // give it another root; tests use an unexported constructor in a _test file.
 func New(clock Clock) *Verifier {
 	if clock == nil {
 		clock = systemClock{}
 	}
-	return &Verifier{clock: clock, roots: appleRoots()}
+	return &Verifier{clock: clock, roots: appleRoots(), policy: rejectKeyPolicy}
 }
 
 // Ready reports whether the verifier can decide: its trust anchor and clock are in place.

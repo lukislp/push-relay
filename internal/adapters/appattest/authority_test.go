@@ -35,7 +35,7 @@ func (c testClock) Now() time.Time { return c.t }
 // newWithRoots is the test-only constructor: a Verifier with a trust anchor
 // other than Apple's. It lives in a _test file, so no non-test code can call it.
 func newWithRoots(clock Clock, roots *x509.CertPool) *Verifier {
-	return &Verifier{clock: clock, roots: roots}
+	return &Verifier{clock: clock, roots: roots, policy: rejectKeyPolicy}
 }
 
 func mustKey(t testing.TB) *ecdsa.PrivateKey {
@@ -197,7 +197,8 @@ type attestSpec struct {
 	nonce       []byte // nil: SHA-256(authData || hash), computed after editAuthData
 	nonceExt    *pkix.Extension
 	omitNonce   bool
-	certKey     any // nil: the attested key
+	extraExts   []pkix.Extension // further credential certificate extensions
+	certKey     any              // nil: the attested key
 	notBefore   time.Time
 	notAfter    time.Time
 	editX5C     func([][]byte) [][]byte
@@ -301,6 +302,7 @@ func (a *authority) attestation(t testing.TB, s *attestSpec) []byte {
 	case !s.omitNonce:
 		exts = append(exts, nonceExtOf(derNonce(t, nonce)))
 	}
+	exts = append(exts, s.extraExts...)
 	nb, na := s.notBefore, s.notAfter
 	if nb.IsZero() {
 		nb = testNow.Add(-time.Hour)
@@ -401,3 +403,8 @@ func assertion(t testing.TB, s *assertSpec) []byte {
 
 // hashOf returns a distinct 32-byte client data hash per label.
 func hashOf(label string) [32]byte { return sha256.Sum256([]byte("client data: " + label)) }
+
+// oidAppleExtension is 1.2.840.113635.100.8.<n>, one of Apple's attestation extensions.
+func oidAppleExtension(n int) asn1.ObjectIdentifier {
+	return asn1.ObjectIdentifier{1, 2, 840, 113635, 100, 8, n}
+}
