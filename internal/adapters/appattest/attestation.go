@@ -90,6 +90,11 @@ func (v *Verifier) verifyAttestation(attestation []byte, hash [32]byte, id resol
 	if err := checkExtensions(ad.extensions); err != nil {
 		return nil, err
 	}
+
+	// Not an Apple step: the platform's key policy of the credential certificate.
+	if err := v.policy(leaf); err != nil {
+		return nil, err
+	}
 	return publicKey, nil
 }
 
