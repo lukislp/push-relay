@@ -183,7 +183,7 @@ func TestProductionImportsAreAllowListed(t *testing.T) {
 	allowed := map[string]bool{
 		"context": true, "crypto/ecdsa": true, "crypto/elliptic": true, "crypto/sha256": true,
 		"crypto/subtle": true, "crypto/x509": true, "embed": true, "encoding/asn1": true,
-		"encoding/binary": true, "errors": true, "encoding/pem": true, "math": true, "sync": true, "time": true,
+		"encoding/base64": true, "encoding/binary": true, "errors": true, "encoding/pem": true, "math": true, "sync": true, "time": true,
 		"github.com/fxamacker/cbor/v2":                true,
 		"github.com/lukislp/push-relay/internal/core": true,
 		// The identity type and the proof-failure sentinel of the attestation port.

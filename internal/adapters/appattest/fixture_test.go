@@ -93,3 +93,59 @@ func TestTheFixtureIsOtherwiseValid(t *testing.T) {
 		t.Fatal("SHA-256 of the attested key is not the key id the device reported")
 	}
 }
+
+func TestARealMacAttestationVerifiesAsMacOS(t *testing.T) {
+	f := loadFixture(t)
+	key, err := f.verifyAs(NewMacOS(testClock{fixtureNow}), fixtureApp())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id := sha256.Sum256(key); !bytes.Equal(id[:], f.keyID) {
+		t.Fatal("SHA-256 of the attested key is not the key id the device reported")
+	}
+	// The relying party id is the signing identifier: team id and the bundle id of the Catalyst app.
+	if rp := rpHashOf("GAP8W46W8A", "app.studylife.mobile"); !bytes.Contains(authDataOf(t, f), rp[:]) {
+		t.Fatal("the fixture's rpIdHash is not SHA-256 of GAP8W46W8A.app.studylife.mobile")
+	}
+}
+
+// TestTheRealMacAttestationIsRefusedWhenAnyOtherInputChanges: the golden object stays
+// bound to its app, environment, challenge and time.
+func TestTheRealMacAttestationIsRefusedWhenAnyOtherInputChanges(t *testing.T) {
+	f := loadFixture(t)
+	other := func(edit func(*AppIdentity)) AppIdentity {
+		a := fixtureApp()
+		edit(&a)
+		return a
+	}
+	for name, tc := range map[string]struct {
+		now  time.Time
+		hash [32]byte
+		app  AppIdentity
+		want error
+	}{
+		"another team":        {fixtureNow, f.hash, other(func(a *AppIdentity) { a.TeamID = "ABCDE12345" }), ErrRPID},
+		"another bundle":      {fixtureNow, f.hash, other(func(a *AppIdentity) { a.BundleID = "app.studylife.mobile.push" }), ErrRPID},
+		"development":         {fixtureNow, f.hash, other(func(a *AppIdentity) { a.Environment = core.EnvDevelopment }), ErrEnvironment},
+		"another challenge":   {fixtureNow, flipBit(f.hash), fixtureApp(), ErrNonceMismatch},
+		"after the validity":  {fixtureNow.AddDate(0, 0, 10), f.hash, fixtureApp(), ErrCertValidity},
+		"before the validity": {fixtureNow.AddDate(0, 0, -10), f.hash, fixtureApp(), ErrCertValidity},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := f
+			f.hash = tc.hash
+			_, err := f.verifyAs(NewMacOS(testClock{tc.now}), tc.app)
+			wantErr(t, err, tc.want)
+		})
+	}
+}
+
+// authDataOf returns the authenticator data of the fixture.
+func authDataOf(t testing.TB, f realFixture) []byte {
+	t.Helper()
+	obj, err := decodeAttestation(f.attestation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return obj.AuthData
+}
