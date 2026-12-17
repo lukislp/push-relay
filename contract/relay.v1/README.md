@@ -152,10 +152,10 @@ The registration document, the decoded `request`, is a JSON object of at most 40
 | Member | Type | Meaning |
 | --- | --- | --- |
 | `app` | string | The app id. MUST equal the relay instance's app. |
-| `platform` | string | `ios`. MUST be a platform of the profile. |
+| `platform` | string | `ios` or `macos`. MUST be a platform of the profile. |
 | `env` | string | `production` or `development`. MUST be an environment the profile accepts for the platform. |
 | `token` | string | The device's push token, hex. |
-| `types` | array of strings | The push types the device wants: `alert`, `background`, `liveactivity`. 1 to 3, no duplicates, each allowed by the profile. |
+| `types` | array of strings | The push types the device wants: `alert`, `background`, `liveactivity`. 1 to 3, no duplicates, each allowed by the profile. `liveactivity` is also refused (`type_not_allowed`) for a platform without Live Activities: `macos`. |
 | `server_id` | string | The identity of the app's server the ticket is bound to. |
 | `ticket` | string, optional | The previous ticket, on renewal. |
 
@@ -650,8 +650,8 @@ the `free_text` rule of 6.4 holds.
 | Member | Meaning |
 | --- | --- |
 | `app_id` | The app this instance serves. |
-| `platforms.ios` | `team_id` (10 upper-case letters or digits), `bundle_id`, `environments` (accepted token environments), `attest_environment`, and optionally `delivery_settings`. |
-| `platforms.ios.delivery_settings` | Settings for the adapter that delivers pushes of the platform: a flat object of names to strings, at most 16 entries; a name is 1 to 32 characters of `a-z`, `0-9` and `_`, starting with a letter; a value is 1 to 128 printable ASCII characters without a space. The relay's core checks that shape and carries the map; it does not know what a name means. The delivering adapter defines the names it knows and needs, refuses to start with a name it does not know or without one it needs, and says so in an error that names the setting and never its value. |
+| `platforms.ios`, `platforms.macos` | At least one of them. Each has `team_id` (10 upper-case letters or digits), `bundle_id`, `environments` (accepted token environments), `attest_environment`, and optionally `delivery_settings`. |
+| `platforms.<platform>.delivery_settings` | Settings for the adapter that delivers pushes of the platform: a flat object of names to strings, at most 16 entries; a name is 1 to 32 characters of `a-z`, `0-9` and `_`, starting with a letter; a value is 1 to 128 printable ASCII characters without a space. The relay's core checks that shape and carries the map; it does not know what a name means. The delivering adapter defines the names it knows and needs, refuses to start with a name it does not know or without one it needs, and says so in an error that names the setting and never its value. |
 | `types` | Allowed push types. |
 | `urgency` | Allowed urgency levels. |
 | `limits` | Per allowed urgency: `requests` per `window_seconds`. |
@@ -798,7 +798,8 @@ wrapper (`ProviderWrapperMargin`), checked by a test that computes the largest a
    and proof can be sent again until the challenge expires (five minutes); it yields a ticket for the same token
    and server (ADR 0001, section 5). Nothing is stored, so nothing can say "this challenge was used".
 8. *Token syntax is a rule of the platform*, not of the relay: today `ios` tokens are hexadecimal (device tokens
-   16 to 100 bytes, Live Activity tokens 16 to 128 bytes). A second platform adds a rule and changes no ticket,
+   16 to 100 bytes, Live Activity tokens 16 to 128 bytes) and `macos` tokens are hexadecimal device tokens of
+   16 to 100 bytes; `macos` has no Live Activity token, so it has no Live Activities. A further platform adds a rule and changes no ticket,
    registration or envelope format. A platform without a rule has no valid token.
 9. *Ed25519 strictness.* A verifier MUST reject `S >= L` (the vector `malleated_s`). Other differences between
    libraries are not covered by this contract (section 6.1).

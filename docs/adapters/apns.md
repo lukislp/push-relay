@@ -47,8 +47,8 @@ res, err := gw.Deliver(ctx, push) // (core.Result, error)
 
 ### Configuration from the profile (`apns.ConfigFromProfile`)
 
-The wiring does not fill `Config` by hand: `ConfigFromProfile(profile)` takes the team, the bundle id and
-the environments from the platform entry of the profile and everything per app from its
+The wiring does not fill `Config` by hand: `ConfigFromProfile(profile, platform)` takes the team, the bundle id and
+the environments from the entry of that platform (`ios` or `macos`) in the profile and everything per app from its
 `delivery_settings`, a flat map of strings that the relay's core carries without reading (contract README,
 section 8). This file is the only place that gives the names a meaning:
 

@@ -143,3 +143,93 @@ func TestAttestationHashIsNotComputedOverACanonicalForm(t *testing.T) {
 		t.Log("a challenge containing a line feed would be ambiguous; challenges are base64url and dots only")
 	}
 }
+
+func TestParsePlatform(t *testing.T) {
+	for name, want := range map[string]Platform{"ios": PlatformIOS, "macos": PlatformMacOS} {
+		if got, ok := ParsePlatform(name); !ok || got != want {
+			t.Errorf("%s: got %q, %v", name, got, ok)
+		}
+	}
+	for _, name := range []string{"", "iOS", "MacOS", "mac", "android", "ios ", "macos\n"} {
+		if got, ok := ParsePlatform(name); ok || got != "" {
+			t.Errorf("%q must not be a platform, got %q", name, got)
+		}
+	}
+}
+
+func TestMacOSTokenRule(t *testing.T) {
+	hex := func(bytes int) string { return strings.Repeat("ab", bytes) }
+	for _, tt := range []struct {
+		name  string
+		token string
+		ok    bool
+	}{
+		{"16 bytes", hex(16), true},
+		{"100 bytes", hex(100), true},
+		{"15 bytes", hex(15), false},
+		{"101 bytes", hex(101), false},
+		{"odd length", hex(16) + "a", false},
+		{"not hex", strings.Repeat("zz", 16), false},
+	} {
+		if _, ok := canonicalToken(PlatformMacOS, tt.token); ok != tt.ok {
+			t.Errorf("%s: got %v, want %v", tt.name, ok, tt.ok)
+		}
+	}
+	if got, ok := canonicalToken(PlatformMacOS, strings.ToUpper(hex(16))); !ok || got != hex(16) {
+		t.Error("a macos token is canonicalised to lower case")
+	}
+	if _, ok := canonicalActivityToken(PlatformMacOS, hex(16)); ok {
+		t.Error("macos has no activity token rule: no activity token is valid")
+	}
+	if _, ok := canonicalActivityToken(PlatformIOS, hex(16)); !ok {
+		t.Error("ios keeps its activity token rule")
+	}
+}
+
+func macosProfile(t testing.TB) *Profile {
+	return loadProfile(t, "vectors/profiles/macos-profile.json")
+}
+
+func macosBody(t *testing.T, mod func(map[string]any)) []byte {
+	return regBody(t, func(m map[string]any) {
+		m["platform"] = "macos"
+		if mod != nil {
+			mod(m)
+		}
+	})
+}
+
+func TestParseRegistrationAcceptsAMacOSDevice(t *testing.T) {
+	reg, err := ParseRegistration(macosProfile(t), macosBody(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reg.Platform != PlatformMacOS || reg.Environment != EnvProduction || reg.Token != testToken {
+		t.Errorf("got %+v", reg)
+	}
+}
+
+func TestParseRegistrationRejectsLiveActivityOnAPlatformWithoutIt(t *testing.T) {
+	withLive := func(m map[string]any) { m["types"] = []string{"alert", "liveactivity"} }
+	_, err := ParseRegistration(macosProfile(t), macosBody(t, withLive))
+	wantFailure(t, err, Rejected(ReasonTypeNotAllowed))
+	// The same profile still allows it on ios.
+	reg, err := ParseRegistration(macosProfile(t), regBody(t, withLive))
+	if err != nil || reg.Platform != PlatformIOS {
+		t.Errorf("ios must keep liveactivity: %v, %v", reg, err)
+	}
+}
+
+func TestParseRegistrationRejectsAPlatformTheProfileDoesNotServe(t *testing.T) {
+	_, err := ParseRegistration(exampleProfile(t), macosBody(t, nil))
+	wantFailure(t, err, Rejected(ReasonBadPlatform))
+}
+
+func TestMacOSProfileEnvironmentsAreCheckedPerPlatform(t *testing.T) {
+	// The macos entry of the profile accepts production only; ios accepts both.
+	_, err := ParseRegistration(macosProfile(t), macosBody(t, func(m map[string]any) { m["env"] = "development" }))
+	wantFailure(t, err, Rejected(ReasonBadEnvironment))
+	if _, err := ParseRegistration(macosProfile(t), regBody(t, func(m map[string]any) { m["env"] = "development" })); err != nil {
+		t.Errorf("ios development: %v", err)
+	}
+}

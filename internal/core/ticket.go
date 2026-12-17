@@ -155,7 +155,7 @@ func (t Ticket) validate() error {
 	}
 	seen := map[PushType]bool{}
 	for _, pt := range t.Types {
-		if _, ok := ParsePushType(string(pt)); !ok || seen[pt] {
+		if _, ok := ParsePushType(string(pt)); !ok || seen[pt] || !platformSupportsType(t.Platform, pt) {
 			return errors.New("core: ticket types invalid")
 		}
 		seen[pt] = true

@@ -41,7 +41,7 @@ var knownSettings = map[string]bool{
 	SettingActivityAlertSound:     true,
 }
 
-// ConfigFromProfile derives the gateway configuration of the iOS platform from a profile:
+// ConfigFromProfile derives the gateway configuration of one Apple platform from a profile:
 // team, bundle id and environments from the platform entry, everything else from its
 // delivery settings. Timeouts and the other operational fields keep their defaults; the
 // caller may set them on the result.
@@ -51,10 +51,10 @@ var knownSettings = map[string]bool{
 // impossible (starting an activity by push without an attributes type, alerts without a
 // naming rule that tells title from body, an activity setting in a profile without Live
 // Activities). The error names settings, never their values.
-func ConfigFromProfile(p *core.Profile) (Config, error) {
-	pp, ok := p.Platform(core.PlatformIOS)
+func ConfigFromProfile(p *core.Profile, platform core.Platform) (Config, error) {
+	pp, ok := p.Platform(platform)
 	if !ok {
-		return Config{}, fmt.Errorf("%w: the profile has no %s platform", ErrConfig, core.PlatformIOS)
+		return Config{}, fmt.Errorf("%w: the profile has no %s platform", ErrConfig, platform)
 	}
 	var problems []string
 	bad := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
@@ -72,6 +72,7 @@ func ConfigFromProfile(p *core.Profile) (Config, error) {
 
 	s := pp.DeliverySettings
 	cfg := Config{
+		Platform:     platform,
 		TeamID:       pp.TeamID,
 		BundleID:     pp.BundleID,
 		Environments: pp.Environments,

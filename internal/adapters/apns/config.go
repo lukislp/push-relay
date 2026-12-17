@@ -133,8 +133,13 @@ func (l LiveActivityConfig) namesDiffer() bool {
 	return l.TitleKeyPrefix != l.BodyKeyPrefix || l.TitleKeySuffix != l.BodyKeySuffix
 }
 
-// Config is the per-app configuration of the gateway.
+// Config is the per-app configuration of one gateway: the gateway of one app on one Apple
+// platform. The platform decides which pushes it accepts; the provider, the topic and the
+// payload are the same for every Apple platform.
 type Config struct {
+	// Platform is the platform the gateway delivers for (ios or macos). A push for another
+	// platform is rejected before anything is sent.
+	Platform core.Platform
 	// TeamID is the 10-character team id (claim iss of the provider token).
 	TeamID string
 	// BundleID is the app's bundle id; the topic derives from it.
@@ -194,6 +199,9 @@ func withDefault(d, def time.Duration) time.Duration {
 
 // normalized returns a copy with defaults filled in, or an error.
 func (c Config) normalized() (Config, error) {
+	if _, ok := core.ParsePlatform(string(c.Platform)); !ok {
+		return c, configErr("Platform is not a known platform")
+	}
 	if !validTeamID(c.TeamID) {
 		return c, configErr("TeamID must be 10 upper-case letters or digits")
 	}
