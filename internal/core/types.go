@@ -9,15 +9,20 @@ import (
 	"strings"
 )
 
-// Platform is a push platform. The relay knows ios today; a new platform is a
-// new constant here and a new gateway adapter, never a branch elsewhere.
+// Platform is a push platform. The relay knows ios and macos; a new platform is a
+// new constant here, a token rule and a gateway adapter, never a branch elsewhere.
 type Platform string
 
 // The known platforms.
 const (
 	// PlatformIOS is the iOS platform.
 	PlatformIOS Platform = "ios"
+	// PlatformMacOS is the macOS platform (a Mac Catalyst app). It has no Live Activities.
+	PlatformMacOS Platform = "macos"
 )
+
+// Platforms returns the known platforms in a fixed order.
+func Platforms() []Platform { return []Platform{PlatformIOS, PlatformMacOS} }
 
 // Environment is the provider environment a token belongs to.
 type Environment string
@@ -72,10 +77,21 @@ const (
 
 // ParsePlatform returns the Platform named s.
 func ParsePlatform(s string) (Platform, bool) {
-	if s == string(PlatformIOS) {
-		return PlatformIOS, true
+	for _, p := range Platforms() {
+		if s == string(p) {
+			return p, true
+		}
 	}
 	return "", false
+}
+
+// platformNames lists the names of the known platforms.
+func platformNames() []string {
+	var names []string
+	for _, p := range Platforms() {
+		names = append(names, string(p))
+	}
+	return names
 }
 
 // ParseEnvironment returns the Environment named s.
@@ -254,7 +270,9 @@ func isAppID(s string) bool {
 type tokenRule struct {
 	// device validates and canonicalises a device push token.
 	device func(string) (string, bool)
-	// activity validates and canonicalises a Live Activity push token.
+	// activity validates and canonicalises a Live Activity push token. A platform without
+	// Live Activities leaves it nil: it has no activity token and cannot register the
+	// liveactivity push type.
 	activity func(string) (string, bool)
 }
 
@@ -266,6 +284,22 @@ var tokenRules = map[Platform]tokenRule{
 		device:   func(s string) (string, bool) { return canonicalHexToken(s, 32, 200) },
 		activity: func(s string) (string, bool) { return canonicalHexToken(s, 32, 256) },
 	},
+	// macos: hexadecimal like ios; a device token has 16 to 100 bytes. There are no Live
+	// Activities on this platform, so there is no activity rule.
+	PlatformMacOS: {
+		device: func(s string) (string, bool) { return canonicalHexToken(s, 32, 200) },
+	},
+}
+
+// platformSupportsType reports whether the platform can carry the push type at all,
+// whatever the profile allows. Only liveactivity depends on the platform: it needs the
+// activity token rule.
+func platformSupportsType(p Platform, t PushType) bool {
+	if t != TypeLiveActivity {
+		return true
+	}
+	r, ok := tokenRules[p]
+	return ok && r.activity != nil
 }
 
 // canonicalToken validates a device token by the rule of its platform and returns
@@ -281,7 +315,7 @@ func canonicalToken(p Platform, s string) (string, bool) {
 // canonicalActivityToken is canonicalToken for a Live Activity token.
 func canonicalActivityToken(p Platform, s string) (string, bool) {
 	r, ok := tokenRules[p]
-	if !ok {
+	if !ok || r.activity == nil {
 		return "", false
 	}
 	return r.activity(s)
