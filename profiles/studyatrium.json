@@ -14,6 +14,20 @@
         "activity_body_key_prefix": "liveactivity.",
         "activity_body_key_suffix": ".body"
       }
+    },
+    "macos": {
+      "team_id": "GAP8W46W8A",
+      "bundle_id": "app.studylife.mobile",
+      "environments": ["production"],
+      "attest_environment": "production",
+      "delivery_settings": {
+        "fallback_title_key": "push.fallback.title",
+        "fallback_body_key": "push.fallback.body",
+        "activity_title_key_prefix": "liveactivity.",
+        "activity_title_key_suffix": ".title",
+        "activity_body_key_prefix": "liveactivity.",
+        "activity_body_key_suffix": ".body"
+      }
     }
   },
   "types": ["alert", "background", "liveactivity"],

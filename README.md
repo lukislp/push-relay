@@ -33,8 +33,8 @@ Cloudflare Worker. The contract `relay.v1` is not frozen. The architecture
 decisions are recorded under `docs/adr/`.
 
 Platforms: `ios` and `macos` (Mac Catalyst, [ADR 0003](docs/adr/0003-mac-catalyst-as-platform-macos.md)).
-The code serves both. The deployed profile names `macos` only after this code is deployed, so the
-deployed relay serves `ios` until then.
+The StudyAtrium profile names both; a relay built before ADR 0003 refuses to start with it, so the
+profile and the code that serves `macos` are deployed together.
 
 The binary serves every endpoint (`challenge`, `register`, `push`, `apps`,
 `healthz`) with real adapters: the App Attest verifier for registrations, the
