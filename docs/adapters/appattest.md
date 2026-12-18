@@ -24,7 +24,7 @@ that check settled has not been written down, so treat each of them as open unti
 
 ```go
 v := appattest.New(clock) // iOS: trusts only the embedded Apple root; a nil clock means time.Now
-// appattest.NewMacOS(clock) is the verifier of platform macos (Mac Catalyst): same root, same steps, other key policy.
+// appattest.NewMacOS(clock) is the verifier of platform macos (Mac Catalyst): same root, same steps, strict key policy.
 key, err := v.VerifyAttestation(ctx, attestation, hash, appattest.AppIdentity{TeamID: ..., BundleID: ..., Environment: core.EnvProduction})
 err = v.VerifyAssertion(ctx, assertion, hash, key, app)
 ```
@@ -90,7 +90,8 @@ Apple lists them (quoted for reference):
 Before step 1 the page requires that the attestation object "has the RFC 7049 data format with the expected
 syntax": `fmt` is `apple-appattest`, `attStmt` holds `x5c` (credential certificate, then the intermediate)
 and `receipt`, and `authData` is present. Apple's macOS-only note after step 4 (the `aclBlob` extension) is the
-key policy of platform `macos`; iOS must not carry it (see [Platform availability](#platform-availability)).
+key policy of platform `macos`; the iOS verifier ignores it because iPadOS attestations carry it too (see
+[Platform availability](#platform-availability)).
 
 | # | Apple's step | Code (`internal/adapters/appattest`) | Tests |
 | --- | --- | --- | --- |
@@ -106,7 +107,7 @@ key policy of platform `macos`; iOS must not carry it (see [Platform availabilit
 | 10, 11 | `apple_validation_category_01`, `apple_bundle_version_01` | `checkExtensions` (`cbor.go`) | `TestAttestationExtensions` |
 | - | Authenticator data layout, every offset length-checked | `parseAttestedData` (`authdata.go`) | `TestAttestationTruncatedAuthDataIsRejectedAtEveryLength` (every length from 0 to the end), `TestAttestationTrailingBytesAfterTheExtensionsAreRejected` |
 | - | Not an Apple step: the COSE key in `authData` is the credential certificate's key | `coseMatches` | `TestAttestationCredentialKeyInTheAuthenticatorData`, `TestStrictDecodingOfTheCredentialKey` |
-| - | The platform's key policy (extension 1.2.840.113635.100.8.6, macOS only), run last: absent on `ios`, exactly Apple's constant on `macos` | `keyPolicy` (`keypolicy.go`), set by `New` and `NewMacOS` | `TestAnIOSAttestationWithTheMacOSKeyPolicyIsRejected`, `TestARealMacAttestationPresentedAsIOSIsRejected`, `TestAMacOSAttestationIsRefusedUnlessTheKeyPolicyIsExactlyApples`, `TestARealMacAttestationVerifiesAsMacOS` |
+| - | The platform's key policy (extension 1.2.840.113635.100.8.6), run last: ignored on `ios` (iPadOS carries it too), exactly Apple's constant on `macos` | `keyPolicy` (`keypolicy.go`), set by `New` and `NewMacOS` | `TestAnIOSAttestationWithTheKeyPolicyExtensionIsAccepted`, `TestARealMacAttestationPresentedAsIOSIsAccepted`, `TestAMacOSAttestationIsRefusedUnlessTheKeyPolicyIsExactlyApples`, `TestARealMacAttestationVerifiesAsMacOS` |
 
 ### How the key identifier steps work without a client-supplied key identifier
 
@@ -311,7 +312,7 @@ layout). The differences are all in the credential certificate and the relying p
 | 3 | Everything else on the leaf | The leaf also carries `1.2.840.113635.100.8.5`, `.7` (and `.6`), all non-critical. They are not interpreted. A critical `.6` would fail in the chain check, which does not understand it (fail closed). | `verifyChain` | `TestAnIOSAttestationWithoutTheMacOSKeyPolicyStillVerifies` |
 | 4 | Relying party | On macOS the RP ID hash is SHA-256 of `<team id>.<code-signing identifier>`. For the StudyAtrium Catalyst build that is `GAP8W46W8A.app.studylife.mobile`, the iOS app's App ID, so the profile entry of `macos` carries the same `bundle_id`. The team id is public (the App Store lists it). | step 6, `verifyAttestation` | `TestARealMacAttestationVerifiesAsMacOS`, `TestTheRealMacAttestationIsRefusedWhenAnyOtherInputChanges` |
 | 5 | Environment | The AAGUID is `appattest` followed by seven zero bytes (production) although the build had no App Attest entitlement. | step 8 | the same two tests |
-| 6 | iOS must not accept it | Before this change the iOS verifier ignored unknown extensions, so a Mac with SIP off could have registered as `ios`. Any attestation with `.6` is now `ErrKeyPolicy` on `ios`. | `rejectKeyPolicy` | `TestARealMacAttestationPresentedAsIOSIsRejected`, `TestTheIOSVerifierRefusesAttestationsThatTheMacOSVerifierAccepts` |
+| 6 | iOS ignores it | iPadOS attestations carry `.6` as well: a real iPad was refused with `bad_attestation` on 2026-12-18 while the ios verifier rejected the extension (2026-12-17). The ios verifier therefore does not interpret it, as before 2026-12-17. Accepted remaining risk: a Mac with SIP off could register as `ios` and then only receives pushes for its own registration ([ADR 0003](../adr/0003-mac-catalyst-as-platform-macos.md), amendment 2026-12-18). | `ignoreKeyPolicy` | `TestAnIOSAttestationWithTheKeyPolicyExtensionIsAccepted`, `TestARealMacAttestationPresentedAsIOSIsAccepted`, `TestTheIOSVerifierAcceptsAttestationsThatTheMacOSVerifierAccepts` |
 
 Every failure of this check is `ErrKeyPolicy`, a proof verdict like the others (`bad_attestation`).
 

@@ -21,9 +21,9 @@ entitlement and no provisioning profile:
 - On macOS 27.2.1 `generateAssertion` with an old key fails after a reboot (`com.apple.devicecheck.error`,
   code 0); a fresh key attests normally.
 
-The same attestation, presented to the relay as `ios`, would have been accepted, because the iOS verifier
-ignored extensions it did not know. A Mac with system integrity protection switched off could have registered
-as an iPhone.
+The same attestation, presented to the relay as `ios`, is accepted, because the iOS verifier ignores the
+extension (see the amendment of 2026-12-18). A Mac with system integrity protection switched off can
+register as an iPhone.
 
 ## Decision
 
@@ -38,9 +38,8 @@ as an iPhone.
    other Mac, and any macOS version that does not produce that, is refused with `bad_attestation` and keeps
    local reminders. No macOS version is written into the relay or the app.
 3. **Each platform has its own verifier, built from one place.** `appattest.New` is the iOS verifier and
-   rejects any attestation that carries the macOS key policy; `appattest.NewMacOS` requires it. Both run the
-   same Apple steps and the same root. The rejection on `ios` is a security fix in its own right and is
-   independent of the rest.
+   ignores the macOS key policy extension (amended 2026-12-18, see below); `appattest.NewMacOS` requires it.
+   Both run the same Apple steps and the same root.
 4. **One APNs gateway per configured platform.** The gateway takes its platform from its configuration and
    rejects a push for another one before anything is sent. Catalyst uses the app's App ID as topic and the
    production provider environment, so its request is byte-identical to the iOS request. A profile without a
@@ -70,3 +69,18 @@ as an iPhone.
 
 - Whether macOS versions before 27 ever report `isSupported` for a Catalyst app, and what App Review sees.
   Neither changes the relay: it judges the attestation it receives.
+
+## Amendment 2026-12-18: `ios` ignores the key policy extension again
+
+On 2026-12-17 the `ios` verifier began to reject any attestation that carries extension
+`1.2.840.113635.100.8.6` (PR #62). A real iPad (iPadOS, TestFlight build of StudyAtrium) then failed
+registration with `rejected:bad_attestation` on 2026-12-18: iPadOS attestations carry the extension too, so
+it does not tell a Mac from an iPhone or iPad. The only App Attest change since registration last worked was
+#62.
+
+- `appattest.New` (platform `ios`) ignores the extension again, as before 2026-12-17.
+- `appattest.NewMacOS` (platform `macos`) is unchanged and strict: the extension must be present exactly once,
+  strictly DER encoded, and equal to Apple's constant.
+- Accepted remaining risk: a Mac with system integrity protection switched off could register as platform
+  `ios`. It can only register itself and receive pushes for its own registration, exactly the situation
+  before 2026-12-17. No other device or user is affected.

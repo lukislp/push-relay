@@ -35,7 +35,7 @@ func (c testClock) Now() time.Time { return c.t }
 // newWithRoots is the test-only constructor: a Verifier with a trust anchor
 // other than Apple's. It lives in a _test file, so no non-test code can call it.
 func newWithRoots(clock Clock, roots *x509.CertPool) *Verifier {
-	return &Verifier{clock: clock, roots: roots, policy: rejectKeyPolicy}
+	return &Verifier{clock: clock, roots: roots, policy: ignoreKeyPolicy}
 }
 
 func mustKey(t testing.TB) *ecdsa.PrivateKey {

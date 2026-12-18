@@ -76,9 +76,9 @@ var (
 	// (apple_validation_category_01, apple_bundle_version_01) are malformed.
 	ErrExtensions = proofErr("appattest: malformed authenticator data extensions")
 	// ErrKeyPolicy means the credential certificate's key policy extension (OID
-	// 1.2.840.113635.100.8.6, present on macOS only) is not what the platform the
-	// attestation is verified for requires: present on ios, or missing, duplicated,
-	// malformed or different from Apple's constant on macos.
+	// 1.2.840.113635.100.8.6) is not what the platform the attestation is verified for
+	// requires: missing, duplicated, malformed or different from Apple's constant on
+	// macos. The ios verifier does not interpret it.
 	ErrKeyPolicy = proofErr("appattest: key policy not accepted for this platform")
 	// ErrSignature means the assertion signature is not valid for the nonce
 	// under the given public key.

@@ -188,7 +188,8 @@ server. The privacy text says so.
 Devices without App Attest (the simulator, and a Mac whose attestation the relay does not
 accept) do not register and use local reminders. A Mac Catalyst build that does attest registers as
 platform `macos` ([ADR 0003](0003-mac-catalyst-as-platform-macos.md)); its attestation must carry
-Apple's macOS key policy, and an `ios` registration must not.
+Apple's macOS key policy; the `ios` verifier ignores that extension, because iPadOS attestations carry it too
+(ADR 0003, amendment 2026-12-18).
 
 ## 6. Envelope
 

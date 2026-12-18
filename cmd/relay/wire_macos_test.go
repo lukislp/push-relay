@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,8 +91,8 @@ func (c fixedClock) Now() time.Time { return c.t }
 
 // TestTheWiredVerifiersApplyTheirPlatformsKeyPolicyToARealMacAttestation runs the assembled
 // verifiers, not the adapter constructors, over the real Mac Catalyst attestation: the
-// macos entry accepts it and the ios entry refuses it, so the platform map cannot be
-// wired with the wrong verifier.
+// macos entry applies its strict key policy and accepts it, and the ios entry accepts it
+// too (iPadOS carries the same extension, ADR 0003 amendment 2026-12-18).
 func TestTheWiredVerifiersApplyTheirPlatformsKeyPolicyToARealMacAttestation(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "adapters", "appattest", "testdata", "macos-attestation.json"))
 	if err != nil {
@@ -126,9 +125,8 @@ func TestTheWiredVerifiersApplyTheirPlatformsKeyPolicyToARealMacAttestation(t *t
 	if _, err := a.verifiers[core.PlatformMacOS].VerifyAttestation(context.Background(), attestation, hash, app); err != nil {
 		t.Errorf("the macos verifier refused a real Mac attestation: %v", err)
 	}
-	_, err = a.verifiers[core.PlatformIOS].VerifyAttestation(context.Background(), attestation, hash, app)
-	if !errors.Is(err, ports.ErrProofInvalid) || !strings.Contains(err.Error(), "key policy") {
-		t.Errorf("the ios verifier gave %v, want the key policy refusal", err)
+	if _, err := a.verifiers[core.PlatformIOS].VerifyAttestation(context.Background(), attestation, hash, app); err != nil {
+		t.Errorf("the ios verifier refused an attestation that carries the key policy extension: %v", err)
 	}
 }
 

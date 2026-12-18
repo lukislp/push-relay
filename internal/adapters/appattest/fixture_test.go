@@ -11,7 +11,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -68,24 +67,13 @@ func (f realFixture) verifyAs(v *Verifier, app AppIdentity) ([]byte, error) {
 	return v.VerifyAttestation(context.Background(), f.attestation, f.hash, app)
 }
 
-// TestARealMacAttestationPresentedAsIOSIsRejected is the security gap this
-// verifier policy closes: the attestation is genuine, chains to Apple's root and
-// is valid for the app in every other step, and only the macOS key policy
-// extension tells it is not from an iPhone or iPad.
-func TestARealMacAttestationPresentedAsIOSIsRejected(t *testing.T) {
+// TestARealMacAttestationPresentedAsIOSIsAccepted documents the accepted risk of
+// ADR 0003 (amendment 2026-12-18): iPadOS attestations carry the macOS key policy
+// extension too, so the ios verifier ignores it and cannot tell a Mac from an iPad
+// by it. The attestation is genuine and valid for the app in every other step.
+func TestARealMacAttestationPresentedAsIOSIsAccepted(t *testing.T) {
 	f := loadFixture(t)
-	_, err := f.verifyAs(New(testClock{fixtureNow}), fixtureApp())
-	wantErr(t, err, ErrKeyPolicy)
-}
-
-// TestTheFixtureIsOtherwiseValid pins that the previous test fails because of the
-// key policy and for no other reason: with the policy check out of the way every
-// Apple step passes and the attested key is the fixture's key.
-func TestTheFixtureIsOtherwiseValid(t *testing.T) {
-	f := loadFixture(t)
-	v := New(testClock{fixtureNow})
-	v.policy = func(*x509.Certificate) error { return nil }
-	key, err := f.verifyAs(v, fixtureApp())
+	key, err := f.verifyAs(New(testClock{fixtureNow}), fixtureApp())
 	if err != nil {
 		t.Fatal(err)
 	}
