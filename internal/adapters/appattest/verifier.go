@@ -52,14 +52,14 @@ type Verifier struct {
 }
 
 // New returns the Verifier for iOS: it trusts only the embedded Apple App
-// Attestation Root CA and rejects an attestation that carries the macOS key
-// policy extension. A nil clock means the system clock. There is deliberately no way to
+// Attestation Root CA and ignores the key policy extension (iPadOS attestations
+// carry it too). A nil clock means the system clock. There is deliberately no way to
 // give it another root; tests use an unexported constructor in a _test file.
 func New(clock Clock) *Verifier {
 	if clock == nil {
 		clock = systemClock{}
 	}
-	return &Verifier{clock: clock, roots: appleRoots(), policy: rejectKeyPolicy}
+	return &Verifier{clock: clock, roots: appleRoots(), policy: ignoreKeyPolicy}
 }
 
 // NewMacOS returns the Verifier for Mac Catalyst: the same trust anchor, and an

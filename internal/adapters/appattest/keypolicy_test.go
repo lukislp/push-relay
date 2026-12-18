@@ -12,10 +12,10 @@ import (
 	"github.com/lukislp/push-relay/internal/ports"
 )
 
-// TestAnIOSAttestationWithTheMacOSKeyPolicyIsRejected: the extension exists on
-// macOS only, so an attestation that carries it (with any value, critical or
-// not) must not register as ios. Every other step of the object is valid.
-func TestAnIOSAttestationWithTheMacOSKeyPolicyIsRejected(t *testing.T) {
+// TestAnIOSAttestationWithTheKeyPolicyExtensionIsAccepted: iPadOS attestations carry
+// the extension too (observed on a real iPad, 2026-12-18), so the ios verifier does
+// not interpret it, whatever its value. Every other step of the object is valid.
+func TestAnIOSAttestationWithTheKeyPolicyExtensionIsAccepted(t *testing.T) {
 	a := newAuthority(t)
 	for name, value := range map[string][]byte{
 		"well formed value": {0x30, 0x04, 0xa3, 0x02, 0x04, 0x00},
@@ -26,8 +26,9 @@ func TestAnIOSAttestationWithTheMacOSKeyPolicyIsRejected(t *testing.T) {
 			h := hashOf("key policy " + name)
 			s := newAttestSpec(t, prodApp(), h)
 			s.extraExts = []pkix.Extension{{Id: oidKeyPolicy, Value: value}}
-			_, err := attest(a, a.attestation(t, s), h, prodApp())
-			wantErr(t, err, ErrKeyPolicy)
+			if _, err := attest(a, a.attestation(t, s), h, prodApp()); err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
@@ -152,7 +153,7 @@ func TestAMacOSAttestationIsRefusedUnlessTheKeyPolicyIsExactlyApples(t *testing.
 	}
 }
 
-func TestTheIOSVerifierRefusesAttestationsThatTheMacOSVerifierAccepts(t *testing.T) {
+func TestTheIOSVerifierAcceptsAttestationsThatTheMacOSVerifierAccepts(t *testing.T) {
 	a := newAuthority(t)
 	h := hashOf("both")
 	s := newAttestSpec(t, prodApp(), h)
@@ -161,8 +162,9 @@ func TestTheIOSVerifierRefusesAttestationsThatTheMacOSVerifierAccepts(t *testing
 	if _, err := a.macosVerifier().VerifyAttestation(context.Background(), raw, h, prodApp()); err != nil {
 		t.Fatal(err)
 	}
-	_, err := a.verifier().VerifyAttestation(context.Background(), raw, h, prodApp())
-	wantErr(t, err, ErrKeyPolicy)
+	if _, err := a.verifier().VerifyAttestation(context.Background(), raw, h, prodApp()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestTheVerifiersReportReady(t *testing.T) {
